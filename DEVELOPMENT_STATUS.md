@@ -41,19 +41,17 @@ has been performed. Do not equate synthetic success with validated phone capture
 - Open3D 0.20.0 was tested and reproduced upstream empty-TSDF regression #7592;
   it was replaced with 0.19.0. Python 3.13 is deliberately not supported.
 
-## In progress
+## GitHub verification
 
 - Source published to private siddagivers/ARCore_scan, initial commit 076c3f2.
-- First CI run reached desktop dependency installation. Android CI setup failed
-  because setup-android's default requested obsolete SDK package `tools`;
-  workflow now explicitly requests platform-tools, SDK 35 and build-tools 35.
-- Windows/Linux CI both passed the 15 source tests. Linux frozen package exposed
-  a platform-specific Open3D ML initialization dependency on scikit-learn; the
-  packager now retains sklearn/matplotlib dependencies instead of excluding them.
-  The subsequent Linux frozen check found SciPy's moved array_api_compat modules
-  missing from PyInstaller's import graph; explicit collection was added.
-- GitHub Android and Windows jobs pass at b833c34, including Windows frozen
-  self-test. Linux source tests pass; Linux frozen-package recheck is pending.
+- Android compilation, two JVM tests and lint pass in GitHub CI.
+- Windows and Ubuntu 22.04 each pass all 15 source tests and frozen-package
+  self-tests. Linux package collection retains Open3D's initialization dependencies
+  and explicitly includes SciPy's relocated array_api_compat modules.
+- Runtime/source commit: f736a63. Verification run:
+  https://github.com/siddagivers/ARCore_scan/actions/runs/47430155546
+- CI artifacts and private prerelease downloads provide development packages.
+  GUI automation is offscreen; no manual Linux desktop or phone test is claimed.
 
 ## Not implemented yet
 
@@ -64,7 +62,7 @@ has been performed. Do not equate synthetic success with validated phone capture
   advanced reconstruction, motion keyframes, IMU, checksum manifests.
 - Rich scan library (rename/delete/thumbnails), configurable storage root,
   performance telemetry, progress for import/export, signed release packages.
-- Linux runtime verification and physical Xiaomi 15 Ultra tests.
+- Manual Debian 13 GUI verification and physical Xiaomi 15 Ultra tests.
 - Phone 3D preview color, trajectory overlay, pan controls and live preview while
   not recording; depth preview currently displays unrotated sensor orientation.
 

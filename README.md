@@ -4,9 +4,10 @@ Offline room/object scanning with a Kotlin ARCore recorder and a Python
 PySide6/Open3D reconstruction application for Windows and Linux. CPU processing
 works without CUDA, external sensors or a cloud service.
 
-**MVP: compiled Android debug APK; synthetic desktop pipeline tested. Phone
-capture, real-room reconstruction, NAS hardware and Linux runtime still require
-acceptance testing.** See [DEVELOPMENT_STATUS.md](DEVELOPMENT_STATUS.md) for precise
+**MVP: compiled Android debug APK; Windows/Linux synthetic reconstruction and
+frozen-package self-tests pass. Phone capture, real-room reconstruction, NAS
+hardware and manual Debian 13 GUI checks still require acceptance testing.**
+See [DEVELOPMENT_STATUS.md](DEVELOPMENT_STATUS.md) for precise
 verification and remaining features.
 
 ## Record → transfer → reconstruct
@@ -53,7 +54,8 @@ dependencies for Python 3.11–3.12.
 For Linux Qt/Open3D, install the distribution's OpenGL/EGL and Qt XCB runtime
 libraries. On Debian/Ubuntu the initial set is `libegl1 libgl1 libxkbcommon0
 libxcb-cursor0`. A CPU-rendered Qt viewport avoids dependence on Open3D's GUI
-renderer. Linux CI is included; local Linux execution is not claimed.
+renderer. Automated Linux execution is verified on Ubuntu 22.04 in GitHub CI;
+manual Debian 13 interactive operation is not claimed.
 
 ```shell
 arcore-scan-cli synthetic scans/synthetic-plane
