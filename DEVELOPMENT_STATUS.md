@@ -47,7 +47,10 @@ has been performed. Do not equate synthetic success with validated phone capture
 - First CI run reached desktop dependency installation. Android CI setup failed
   because setup-android's default requested obsolete SDK package `tools`;
   workflow now explicitly requests platform-tools, SDK 35 and build-tools 35.
-- Windows/Linux CI completion pending; local Windows verification above is real.
+- Windows/Linux CI both passed the 15 source tests. Linux frozen package exposed
+  a platform-specific Open3D ML initialization dependency on scikit-learn; the
+  packager now retains sklearn/matplotlib dependencies instead of excluding them.
+  Linux frozen-package recheck and corrected Android CI completion are pending.
 
 ## Not implemented yet
 
