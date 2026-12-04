@@ -36,15 +36,18 @@ has been performed. Do not equate synthetic success with validated phone capture
   interrupted scans, duplicate depth exclusion, cancellation, ICP and all exports.
 - PySide6 offscreen GUI smoke passes, including image/frame loading and 3D rendering.
 - Source desktop self-test passes (TSDF, PLY/STL/OBJ/GLB, Qt window rendering).
+- Frozen Windows x64 package built and its executable --self-test passes,
+  exercising TSDF, all mesh export formats, schema loading and Qt rendering.
 - Open3D 0.20.0 was tested and reproduced upstream empty-TSDF regression #7592;
   it was replaced with 0.19.0. Python 3.13 is deliberately not supported.
 
 ## In progress
 
-- Frozen Windows package rebuilding after first frozen self-test exposed a missing
-  Dash import required by Open3D visualization initialization. Source tests pass.
-- GitHub: existing repository siddagivers/ARCore_scan inspected, changed to private
-  successfully. Source publication pending verification.
+- Source published to private siddagivers/ARCore_scan, initial commit 076c3f2.
+- First CI run reached desktop dependency installation. Android CI setup failed
+  because setup-android's default requested obsolete SDK package `tools`;
+  workflow now explicitly requests platform-tools, SDK 35 and build-tools 35.
+- Windows/Linux CI completion pending; local Windows verification above is real.
 
 ## Not implemented yet
 
