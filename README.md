@@ -1,2 +1,126 @@
 # ARCore_scan
-AR Core scan app
+
+Offline room/object scanning with a Kotlin ARCore recorder and a Python
+PySide6/Open3D reconstruction application for Windows and Linux. CPU processing
+works without CUDA, external sensors or a cloud service.
+
+**MVP: compiled Android debug APK; synthetic desktop pipeline tested. Phone
+capture, real-room reconstruction, NAS hardware and Linux runtime still require
+acceptance testing.** See [DEVELOPMENT_STATUS.md](DEVELOPMENT_STATUS.md) for precise
+verification and remaining features.
+
+## Record → transfer → reconstruct
+
+1. Install the debug APK on an ARCore Depth-capable Android phone (Android 8+).
+   Google Play Services for AR must already be installed for offline use.
+2. Grant camera access, choose capture rate, tap **Start**, and move slowly across
+   a textured scene. Camera, raw/dense depth, confidence and bounded 3D preview
+   views are available. Preview depth is shown in sensor orientation.
+3. Use **Pause** to pause/resume, then **Stop** and wait for saving.
+4. Tap **Export**, select a stored scan and save its ZIP through Android's file
+   picker. USB storage and installed NAS document providers are supported.
+5. On the PC, launch `arcore-scan`, import the directory or ZIP, inspect frame
+   images and trajectory, select raw/dense depth and reconstruction parameters.
+6. Reconstruct a point cloud or enable **Build TSDF mesh**. Export PLY for points;
+   PLY, STL, OBJ or GLB for meshes. STL has no color; meshes carry vertex colors,
+   not baked texture atlases. The viewport samples up to 80,000 vertices and shows
+   original camera poses; exported geometry retains its full resolution.
+
+Scans remain in app-specific external storage under
+`Android/data/io.arcorescan/files/scans/`. Uninstalling the app can remove them:
+export scans before uninstalling. A four-frame queue drops captures if disk
+storage cannot keep up. Missing depth and tracking-loss frames are skipped.
+
+## Desktop setup
+
+Use **Python 3.11 or 3.12** (64-bit), preferably 3.12. Open3D is deliberately pinned
+to **0.19.0**: 0.20.0 reproduces the empty-TSDF regression tracked in
+[Open3D issue 7592](https://github.com/isl-org/Open3D/issues/7592). Do not upgrade it
+without passing the mesh integration test.
+
+```shell
+python -m venv .venv
+# Windows: .venv\Scripts\activate
+# Linux: source .venv/bin/activate
+python -m pip install -e ".[test,nas,package]"
+arcore-scan
+```
+
+For locked dependencies with uv: `uv sync --frozen --extra test --extra nas --extra
+package`, then `uv run arcore-scan`. The committed lockfile resolves Windows/Linux
+dependencies for Python 3.11–3.12.
+
+For Linux Qt/Open3D, install the distribution's OpenGL/EGL and Qt XCB runtime
+libraries. On Debian/Ubuntu the initial set is `libegl1 libgl1 libxkbcommon0
+libxcb-cursor0`. A CPU-rendered Qt viewport avoids dependence on Open3D's GUI
+renderer. Linux CI is included; local Linux execution is not claimed.
+
+```shell
+arcore-scan-cli synthetic scans/synthetic-plane
+arcore-scan-cli validate scans/synthetic-plane
+arcore-scan-cli reconstruct scans/synthetic-plane cloud.ply
+arcore-scan-cli reconstruct scans/synthetic-plane model.glb --mesh --source dense
+python -m pytest -q
+```
+
+Synthetic scans are labeled and are never substituted for phone data. Recovery
+of an interrupted scan is explicit in the CLI (`validate SCAN --recover`) and
+reported by the GUI. Local ICP is optional and disabled by default; it permits
+small corrections only and does not provide loop closure or multi-scan alignment.
+
+## Android build
+
+Install JDK 17, Android SDK platform 35 and build-tools 35.0.0. Set `ANDROID_HOME`
+or create `android/local.properties` with `sdk.dir=...`.
+
+```shell
+cd android
+# Windows: gradlew.bat
+./gradlew --no-daemon assembleDebug testDebugUnitTest lintDebug
+```
+
+APK: `android/app/build/outputs/apk/debug/app-debug.apk`. This is a debug-signed
+development build, not a Play Store release. No emulator can establish physical
+Depth API compatibility or replace testing on the target Xiaomi 15 Ultra.
+
+## Data integrity and geometry
+
+[SCAN_FORMAT.md](docs/SCAN_FORMAT.md) documents the shared schema, source bytes,
+timestamp rules, calibration, original CPU YUV storage and crash recovery.
+The recorder preserves raw/dense unsigned 16-bit millimetres, uint8 confidence,
+each source timestamp, ARCore camera-to-world poses and per-frame calibration.
+Image resources close immediately after copying. File I/O, JPEG encoding and ZIP
+export run outside the camera rendering thread.
+
+The desktop uses `T_world_cv = T_world_arcore @ diag(1,-1,-1,1)` and its inverse
+for TSDF integration. Depth intrinsics come from texture calibration. RGB alignment
+uses the recorded `transformCoordinates2d` mapping, rather than resizing the CPU
+image. Reprojected raw-depth source timestamps are integrated once. Dense depth
+does not have a confidence map, so its coverage is not masked by sparse raw
+confidence. Full hardware alignment/scale acceptance tests remain necessary.
+
+## NAS and packaging
+
+An optional encrypted SMB transfer command uploads a file without retaining its
+password. Export the scan ZIP first; no live NAS test has been performed.
+
+```shell
+arcore-scan-cli upload Scan.zip nas-host scans --folder incoming --username scanner
+```
+
+The destination must already exist. Existing files are never overwritten. Uploads
+use unique partial files and rename on completion; interruption resumes are not
+implemented. Android direct SMB/Keystore settings remain future work; use its
+file picker with an installed NAS provider in the meantime.
+
+```shell
+python packaging/build_desktop.py
+# Windows:
+dist\ARCoreScan\ARCoreScan.exe --self-test
+# Linux:
+dist/ARCoreScan/ARCoreScan --self-test
+```
+
+Distribute the **entire** `dist/ARCoreScan` folder, not only the executable. CI builds
+Windows/Linux packages and the debug APK; passing CI/device tests must be observed,
+not assumed. No release signing keys or NAS credentials belong in this repository.
