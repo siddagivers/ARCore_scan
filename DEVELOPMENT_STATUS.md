@@ -50,7 +50,10 @@ has been performed. Do not equate synthetic success with validated phone capture
 - Windows/Linux CI both passed the 15 source tests. Linux frozen package exposed
   a platform-specific Open3D ML initialization dependency on scikit-learn; the
   packager now retains sklearn/matplotlib dependencies instead of excluding them.
-  Linux frozen-package recheck and corrected Android CI completion are pending.
+  The subsequent Linux frozen check found SciPy's moved array_api_compat modules
+  missing from PyInstaller's import graph; explicit collection was added.
+- GitHub Android and Windows jobs pass at b833c34, including Windows frozen
+  self-test. Linux source tests pass; Linux frozen-package recheck is pending.
 
 ## Not implemented yet
 

@@ -9,6 +9,10 @@ command=[sys.executable,'-m','PyInstaller','--noconfirm','--onedir','--name','AR
          '--collect-data','arcore_scan','--hidden-import','open3d','--hidden-import','trimesh',
          '--exclude-module','torch','--exclude-module','tensorflow',
          '--exclude-module','IPython','--exclude-module','jupyter']
+# New SciPy wheels moved array_api_compat to _external; current frozen hooks
+# still look under _lib. Linux Open3D ML initialization imports these modules.
+if sys.platform.startswith('linux'):
+    command+=['--collect-submodules','scipy._external.array_api_compat.numpy']
 for source,target in collect_dynamic_libs('open3d'):
     command+=['--add-binary',source+';'+target if sys.platform=='win32' else source+':'+target]
 for source,target in collect_data_files('open3d',includes=['resources/*','*.json']):
