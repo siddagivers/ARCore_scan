@@ -24,6 +24,13 @@ The last export receipt is accessible in Settings. Desktop 0.1.1 reads the
 same v2 scan format. Physical testing of the new settings and provider
 readback remains pending.
 
+Desktop 0.1.2 defaults to a dense TSDF surface model on supported scans. The
+offline CPU viewport renders the nearest triangle at each pixel with interpolated
+vertex color. The sparse point-cloud mode and camera path overlay are available
+separately. The 19 desktop tests include filled triangle interiors, occlusion,
+back-side viewing and switching between a mesh and a point cloud. A dense mesh
+from the recovered phone scan was exported to GLB, reopened and rendered locally.
+
 A synthetic v2 ZIP containing an RGB-only frame, two dense frames and a raw
 frame with confidence was imported on Windows. The desktop produced a
 19,320-triangle mesh with median world Z of −2.0 m for the two-metre test
@@ -41,7 +48,7 @@ is displayed.
   synced incremental manifest, interrupted-session recovery, local scan selection
   and streaming Storage Access Framework ZIP export (USB or NAS document provider).
 - Shared v1/v2 schemas and documented camera basis conversion.
-- Python PySide6 GUI, CPU orbit/pan/zoom point/mesh-vertex preview with trajectory,
+- Python PySide6 GUI, CPU orbit/pan/zoom point-cloud and solid mesh preview with trajectory,
   frame timeline, RGB/raw/dense/confidence views, validation, cancellable worker.
 - Open3D CPU point merging, confidence/range filtering, voxel downsampling,
   statistical outlier removal, TSDF mesh fusion, PLY/STL/OBJ/GLB export.

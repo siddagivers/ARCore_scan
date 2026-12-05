@@ -1,6 +1,6 @@
 # ARCore_scan
 
-Use the 0.1.1 desktop app for scans from Android 0.1.1 or 0.1.2. The desktop
+Use the 0.1.2 desktop app for scans from Android 0.1.1 or 0.1.2. The desktop
 also reads 0.1.0 scans. On the phone, **Saved** counts committed RGB/pose frames.
 **Raw** and **Dense** count frames containing each depth image. If they stay at
 zero, aim at a well-lit textured object about a metre away and move sideways
@@ -29,10 +29,12 @@ verification and remaining features.
    open until **Verified** appears before copying the file to another device.
 5. On the PC, launch `arcore-scan`, import the directory or ZIP, inspect frame
    images and trajectory, select raw/dense depth and reconstruction parameters.
-6. Reconstruct a point cloud or enable **Build TSDF mesh**. Export PLY for points;
-   PLY, STL, OBJ or GLB for meshes. STL has no color; meshes carry vertex colors,
-   not baked texture atlases. The viewport samples up to 80,000 vertices and shows
-   original camera poses; exported geometry retains its full resolution.
+6. Click **Reconstruct** to see a colored surface model. Dense depth and **Build
+   surface mesh (TSDF)** are selected by default when dense data is present.
+   Drag to orbit, use the wheel to zoom, or select **Fit view**. **Show camera
+   path** overlays the recorded trajectory. Clear the mesh checkbox for a point
+   cloud. Export a colored mesh as GLB or PLY, or use STL or OBJ. Point clouds
+   export as PLY. All mesh triangles participate in the preview and export.
 
 Scans remain in app-specific external storage under
 `Android/data/io.arcorescan/files/scans/`. Uninstalling the app can remove them:

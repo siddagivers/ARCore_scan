@@ -84,7 +84,11 @@ def test_gui_smoke(scan,monkeypatch):
     app=QApplication.instance() or QApplication([])
     window=Window(); window.load(str(scan.root)); window.show(); app.processEvents()
     assert window.scan is not None
+    assert window.mesh.isChecked() and window.source.currentText() == 'dense'
+    window.completed(reconstruct(scan, Settings(source='dense'), mesh=True)); app.processEvents()
+    assert window.view.image is not None and not window.view.image.isNull()
     window.view.set_result(reconstruct(scan,Settings()),scan); app.processEvents()
+    assert window.view.surface is None and window.view.image is None
     assert not window.grab().isNull()
     window.close()
 

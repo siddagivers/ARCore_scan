@@ -8,6 +8,7 @@ from PySide6 import QtCore, QtGui, QtWidgets
 from .scan import Scan, extract_scan
 from .geometry import camera_to_world
 from .reconstruct import Settings, reconstruct, export
+from .surface_view import SurfaceView, orbit_axes
 
 class Viewport(QtWidgets.QWidget):
     def __init__(self):
@@ -16,41 +17,85 @@ class Viewport(QtWidgets.QWidget):
         self.points=np.empty((0,3)); self.colors=np.empty((0,3)); self.path=np.empty((0,3))
         self.yaw=.3; self.pitch=-.2; self.zoom=160.; self.pan=np.zeros(2); self.last=None
         self.center=np.zeros(3)
+        self.surface = None
+        self.show_path = False
+        self.image = None
+        self.image_key = None
+    def set_scan(self, scan):
+        self.surface = None
+        self.image = self.image_key = None
+        self.points = np.empty((0, 3))
+        self.path = np.array([camera_to_world(f)[:3, 3] for f in scan.frames])
+        self.pan[:] = 0
+        self.fit()
+        self.update()
+    def fit(self):
+        samples = self.points if len(self.points) else self.path
+        if not len(samples):
+            return
+        axes = orbit_axes(self.yaw, self.pitch)
+        projected = samples @ axes.T
+        lo, hi = projected.min(axis=0), projected.max(axis=0)
+        self.center = ((lo + hi) / 2) @ axes
+        self.pan[:] = 0
+        self.zoom = .87 * min(self.width() / max(.1, hi[0]-lo[0]), self.height() / max(.1, hi[1]-lo[1]))
+        self.image_key = None
+        self.update()
     def set_result(self,result,scan):
+        self.set_scan(scan)
+        if hasattr(result, 'triangles'):
+            self.surface = SurfaceView(result)
         points=np.asarray(result.points if hasattr(result,'points') else result.vertices)
         colors=np.asarray(result.colors if hasattr(result,'colors') else result.vertex_colors)
         stride=max(1,math.ceil(len(points)/80000))
         self.points=points[::stride].copy()
         self.colors=colors[::stride].copy() if len(colors)==len(points) else np.full(self.points.shape,.7)
-        self.path=np.array([camera_to_world(f)[:3,3] for f in scan.frames])
         if len(points):
-            self.center=(points.min(axis=0)+points.max(axis=0))/2
-            self.zoom=min(self.width(),self.height())/max(np.ptp(points,axis=0).max(),.1)*.7
+            toward_camera = np.median(self.path, axis=0) - np.median(self.points, axis=0)
+            self.yaw = math.atan2(toward_camera[0], toward_camera[2])
+            self.pitch = .18
+            self.fit()
         self.update()
     def paintEvent(self,event):
         p=QtGui.QPainter(self); p.fillRect(self.rect(),QtGui.QColor('#15202b'))
-        if not len(self.points):
-            p.setPen(QtCore.Qt.GlobalColor.white); p.drawText(self.rect(),QtCore.Qt.AlignmentFlag.AlignCenter,'Import a scan and reconstruct\nDrag to orbit · Right drag to pan · Wheel to zoom'); return
-        cy,sy=math.cos(self.yaw),math.sin(self.yaw); cp,sp=math.cos(self.pitch),math.sin(self.pitch)
-        r=np.array([[cy,0,sy],[sp*sy,cp,-sp*cy],[-cp*sy,sp,cp*cy]])
+        if not len(self.points) and not (self.show_path and len(self.path)):
+            text = 'Click Reconstruct to build the model' if len(self.path) else 'Import a scan to get started'
+            p.setPen(QtCore.Qt.GlobalColor.white); p.drawText(self.rect(),QtCore.Qt.AlignmentFlag.AlignCenter,text); return
+        r=orbit_axes(self.yaw, self.pitch)
         def screen(points):
             v=(points-self.center)@r.T
             return np.column_stack((v[:,0]*self.zoom+self.width()/2+self.pan[0],-v[:,1]*self.zoom+self.height()/2+self.pan[1],v[:,2]))
-        projected=screen(self.points)
+        if self.surface is not None:
+            w, h = self.width(), self.height()
+            key = (w, h, self.yaw, self.pitch, self.zoom, tuple(self.pan))
+            if self.image_key != key:
+                # Bound interactive render cost independently of mesh resolution.
+                factor = min(1., 960 / max(w, h))
+                rgb = self.surface.render(max(1, round(w*factor)), max(1, round(h*factor)),
+                                          r, self.center, self.zoom * factor, self.pan * factor)
+                self.image = QtGui.QImage(rgb.data, rgb.shape[1], rgb.shape[0], rgb.strides[0],
+                                          QtGui.QImage.Format.Format_RGB888).copy()
+                self.image_key = key
+            p.setRenderHint(QtGui.QPainter.RenderHint.SmoothPixmapTransform)
+            p.drawImage(self.rect(), self.image)
+        else:
+            self.draw_points(p, screen(self.points))
+        if self.show_path:
+            path=screen(self.path); p.setPen(QtGui.QPen(QtGui.QColor('#ffbc42'),2))
+            for a,b in zip(path[:-1],path[1:]):
+                p.drawLine(QtCore.QPointF(*a[:2]),QtCore.QPointF(*b[:2]))
+    def draw_points(self, p, projected):
         for i in np.argsort(projected[:,2]):
             x,y,_=projected[i]
             if 0<=x<self.width() and 0<=y<self.height():
                 c=np.clip(self.colors[i],0,1)
                 p.setPen(QtGui.QColor.fromRgbF(*c)); p.drawPoint(int(x),int(y))
-        path=screen(self.path); p.setPen(QtGui.QPen(QtGui.QColor('#ffbc42'),2))
-        for a,b in zip(path[:-1],path[1:]):
-            p.drawLine(QtCore.QPointF(*a[:2]),QtCore.QPointF(*b[:2]))
     def mousePressEvent(self,event): self.last=event.position()
     def mouseMoveEvent(self,event):
         if self.last is None: return
         d=event.position()-self.last; self.last=event.position()
         if event.buttons() & QtCore.Qt.MouseButton.RightButton: self.pan+=np.array([d.x(),d.y()])
-        else: self.yaw+=d.x()*.01; self.pitch+=d.y()*.01
+        else: self.yaw-=d.x()*.01; self.pitch=float(np.clip(self.pitch+d.y()*.01,-1.55,1.55))
         self.update()
     def wheelEvent(self,event): self.zoom*=1.15**(event.angleDelta().y()/120); self.update()
 
@@ -70,8 +115,9 @@ class Window(QtWidgets.QMainWindow):
         panel=QtWidgets.QWidget(); panel.setMaximumWidth(320); form=QtWidgets.QFormLayout(panel); layout.addWidget(panel)
         self.open=QtWidgets.QPushButton('Import scan directory'); form.addRow(self.open); self.open.clicked.connect(self.import_directory)
         archive=QtWidgets.QPushButton('Import ZIP / ZIP64'); form.addRow(archive); archive.clicked.connect(self.import_archive); self.archive=archive
-        self.source=QtWidgets.QComboBox(); self.source.addItems(['raw','dense']); form.addRow('Depth source',self.source)
+        self.source=QtWidgets.QComboBox(); self.source.addItems(['dense','raw']); form.addRow('Depth source',self.source)
         self.conf=QtWidgets.QSpinBox(); self.conf.setRange(0,255); self.conf.setValue(128); form.addRow('Raw confidence',self.conf)
+        self.conf.setEnabled(False); self.source.currentTextChanged.connect(lambda source: self.conf.setEnabled(source == 'raw'))
         self.minimum=self.number(.01,20,.2,.1); form.addRow('Minimum distance (m)',self.minimum)
         self.maximum=self.number(.1,65,5.,.5); form.addRow('Maximum distance (m)',self.maximum)
         self.voxel=self.number(.002,.5,.02,.005); form.addRow('Voxel size (m)',self.voxel)
@@ -79,19 +125,27 @@ class Window(QtWidgets.QMainWindow):
         self.outliers=QtWidgets.QCheckBox('Remove statistical outliers'); form.addRow(self.outliers)
         self.refine=QtWidgets.QCheckBox('Refine poses with local ICP'); form.addRow(self.refine)
         self.refine.setToolTip('Experimental local correction. Trajectory shows original recorded ARCore poses. No loop closure.')
-        self.mesh=QtWidgets.QCheckBox('Build TSDF mesh'); form.addRow(self.mesh)
+        self.mesh=QtWidgets.QCheckBox('Build surface mesh (TSDF)'); self.mesh.setChecked(True); form.addRow(self.mesh)
         self.build=QtWidgets.QPushButton('Reconstruct'); form.addRow(self.build); self.build.clicked.connect(self.start)
         self.cancel=QtWidgets.QPushButton('Cancel'); form.addRow(self.cancel); self.cancel.clicked.connect(self.stop)
         self.save=QtWidgets.QPushButton('Export PLY / STL / OBJ / GLB'); form.addRow(self.save); self.save.clicked.connect(self.save_result)
         self.bar=QtWidgets.QProgressBar(); form.addRow(self.bar)
         self.log=QtWidgets.QPlainTextEdit(); self.log.setReadOnly(True); form.addRow(self.log)
         self.view=Viewport(); right=QtWidgets.QVBoxLayout(); layout.addLayout(right,1); right.addWidget(self.view,3)
+        tools=QtWidgets.QHBoxLayout(); right.addLayout(tools)
+        path=QtWidgets.QCheckBox('Show camera path'); tools.addWidget(path)
+        path.toggled.connect(self.toggle_path)
+        fit=QtWidgets.QPushButton('Fit view'); tools.addWidget(fit); fit.clicked.connect(self.view.fit)
+        tools.addStretch()
         row=QtWidgets.QHBoxLayout(); right.addLayout(row)
         self.preview=QtWidgets.QLabel(); self.preview.setMinimumHeight(150); row.addWidget(self.preview)
         self.mode=QtWidgets.QComboBox(); self.mode.addItems(['RGB','Raw depth','Dense depth','Confidence']); row.addWidget(self.mode)
         self.timeline=QtWidgets.QSlider(QtCore.Qt.Orientation.Horizontal); right.addWidget(self.timeline)
         self.timeline.valueChanged.connect(self.show_frame); self.mode.currentIndexChanged.connect(self.show_frame)
-        self.log.appendPlainText('Offline processing. Dense depth has no per-pixel confidence. Preview shows up to 80,000 vertices; exports retain full geometry.')
+        self.log.appendPlainText('Drag to orbit · Right drag to pan · Wheel to zoom')
+    def toggle_path(self, visible):
+        self.view.show_path = visible
+        self.view.update()
     def number(self,minimum,maximum,value,step):
         widget=QtWidgets.QDoubleSpinBox(); widget.setDecimals(3); widget.setRange(minimum,maximum); widget.setValue(value); widget.setSingleStep(step); return widget
     def import_directory(self):
@@ -108,11 +162,10 @@ class Window(QtWidgets.QMainWindow):
     def load(self,directory):
         try:
             scan=Scan(directory,recover=True); warnings=scan.validate()
-            self.scan=scan; self.result=None; self.view.points=np.empty((0,3)); self.view.update()
+            self.scan=scan; self.result=None; self.view.set_scan(scan)
             raw_count = sum(f['raw'] is not None for f in scan.frames)
             dense_count = sum(f['dense'] is not None for f in scan.frames)
-            if raw_count == 0 and dense_count:
-                self.source.setCurrentText('dense')
+            self.source.setCurrentText('dense' if dense_count else 'raw')
             self.log.appendPlainText(f'RGB/pose: {len(scan.frames)} · raw depth: {raw_count} · dense depth: {dense_count}')
             self.timeline.setRange(0,len(scan.frames)-1); self.timeline.setValue(0); self.show_frame()
             self.log.appendPlainText(f'Validated {len(scan.frames)} frames: {directory}\n'+ '\n'.join(warnings))
@@ -142,7 +195,11 @@ class Window(QtWidgets.QMainWindow):
         for b in (self.open,self.archive,self.build,self.save): b.setEnabled(False)
         self.worker.start()
     def completed(self,result):
-        self.result=result; self.view.set_result(result,self.scan); self.log.appendPlainText('Reconstruction complete')
+        self.result=result; self.view.set_result(result,self.scan)
+        if hasattr(result, 'triangles'):
+            self.log.appendPlainText(f'Surface model · {len(result.triangles):,} triangles')
+        else:
+            self.log.appendPlainText(f'Point cloud · {len(result.points):,} points')
     def finished(self):
         for b in (self.open,self.archive,self.build,self.save): b.setEnabled(True)
     def stop(self):
