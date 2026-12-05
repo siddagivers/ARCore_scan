@@ -15,6 +15,10 @@ The debug APK built, 11 JVM tests passed and Android lint found no issues.
 The signing certificate matches 0.1.2. On-phone visual alignment, room
 coverage and performance still need a physical test of 0.1.3.
 The release branch publishes Windows and Android only.
+The [verification run](https://github.com/siddagivers/ARCore_scan/actions/runs/47530363626)
+passed the Windows tests, frozen executable self-test, Android build, JVM tests
+and lint. The [private release](https://github.com/siddagivers/ARCore_scan/releases/tag/windows-android-v0.1.3)
+contains the Windows x64 ZIP and same-signer Android debug APK.
 
 Updated 2026-12-05. A user tested 0.1.0 on a phone and reported zero saved
 frames after 61 missing attempts while tracking, with an empty write queue.
