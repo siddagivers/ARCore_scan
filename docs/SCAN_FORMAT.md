@@ -1,4 +1,20 @@
-# Scan format arcore-scan/1
+# Scan formats arcore-scan/1 and arcore-scan/2
+
+Recorder 0.1.1 writes version 2. Each tracked frame with an available CPU
+camera image retains RGB, pose and calibration. All acquisitions belong to
+one ARCore Frame before the next Session.update(). The original sensor times,
+ARCore frame timestamp and Android camera timestamp are stored independently.
+The reader uses same-frame acquisition to associate the images. It does not
+assume that clocks for different products have identical numeric timestamps.
+
+Version 2 has explicit null path/timestamp pairs for unavailable raw depth,
+dense depth and confidence. Depth dimensions are null when no grid arrived.
+The manifest commits only after every present payload is written. RGB-only
+frames can be inspected on desktop. Reconstruction needs the selected depth
+source and deduplicates that source's timestamps. Raw confidence filtering
+requires an available confidence image unless the user sets the threshold to 0.
+The executable v2 schema is `desktop/arcore_scan/frame-v2.schema.json`.
+The original v1 contract follows below and remains supported for import.
 
 Each directory contains `metadata.json`, an append-only `frames.jsonl`, and one
 subdirectory per frame. The executable frame schema is

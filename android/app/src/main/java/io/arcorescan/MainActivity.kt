@@ -12,7 +12,6 @@ import android.view.Surface
 import android.view.WindowManager
 import android.widget.*
 import com.google.ar.core.*
-import com.google.ar.core.exceptions.NotYetAvailableException
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
@@ -43,7 +42,8 @@ class MainActivity : Activity(), GLSurfaceView.Renderer {
     private var width = 1; private var height = 1
     private var installRequested = false
     private var lastInfo = 0L
-    private var unavailable = 0
+    private val waits = mutableMapOf<String, Int>()
+    private var textureBound = false
     private var untracked = 0
     private var exportDirectory: File? = null
     private fun status(text: String) { runOnUiThread { info.text = text } }
@@ -106,13 +106,16 @@ class MainActivity : Activity(), GLSurfaceView.Renderer {
     override fun onDestroy() {
         destroyed=true; writer?.finish(); pendingWriter?.finish(); session?.close(); super.onDestroy()
     }
-    override fun onSurfaceCreated(gl: GL10?, config: EGLConfig?) { background.create() }
+    override fun onSurfaceCreated(gl: GL10?, config: EGLConfig?) { background.create(); textureBound = false }
     override fun onSurfaceChanged(gl: GL10?, w: Int, h: Int) { width = w; height = h; GLES20.glViewport(0,0,w,h) }
     override fun onDrawFrame(gl: GL10?) {
         GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT)
         val active = session ?: return
         try {
-            active.setCameraTextureName(background.texture)
+            if (!textureBound) {
+                active.setCameraTextureName(background.texture)
+                textureBound = true
+            }
             @Suppress("DEPRECATION") val rotation = windowManager.defaultDisplay.rotation
             active.setDisplayGeometry(rotation, width, height)
             val frame = active.update()
@@ -125,7 +128,12 @@ class MainActivity : Activity(), GLSurfaceView.Renderer {
             }
             if (frame.timestamp-lastInfo > 500_000_000L) {
                 lastInfo=frame.timestamp
-                if (output?.failure == null) status("${frame.camera.trackingState} ${frame.camera.trackingFailureReason}\n${output?.count?.get() ?: 0} frames · queue ${output?.queued ?: 0}/4 · missing $unavailable · untracked $untracked${if(paused) " · paused" else ""}")
+                if (output != null && output.failure == null) {
+                    val counts = "Saved ${output.count.get()} · raw ${output.rawCount.get()} · dense ${output.denseCount.get()}"
+                    val reasons = waits.entries.joinToString { "${it.key} ${it.value}" }
+                    val tracking = if (frame.camera.trackingState == TrackingState.TRACKING) "Tracking" else "Tracking paused (${frame.camera.trackingFailureReason})"
+                    status("$tracking · ${if (paused) "paused" else "recording"}\n$counts\nWaits: ${reasons.ifEmpty { "none" }} · untracked $untracked · queue drops ${output.dropped.get()}")
+                }
             }
         } catch (e: Exception) { status("Capture error: ${e.message}") }
     }
@@ -142,31 +150,43 @@ class MainActivity : Activity(), GLSurfaceView.Renderer {
         Payload(it.width,it.height,it.timestamp,if(yuv) plane(it,0,1)+plane(it,1,1)+plane(it,2,1) else plane(it,0,2))
     }
     private fun capture(frame: Frame, output: ScanWriter, rotation: Int) {
-        try {
-            // Copy and release each image before acquiring the next source.
-            val rgb=copied(frame.acquireCameraImage(),true)
-            val raw=copied(frame.acquireRawDepthImage16Bits())
-            val confidence=frame.acquireRawDepthConfidenceImage().use { Payload(it.width,it.height,it.timestamp,plane(it,0,1)) }
-            val dense=copied(frame.acquireDepthImage16Bits())
-            if (rgb.timestamp != frame.timestamp || confidence.timestamp != raw.timestamp) { unavailable++; return }
-            require(raw.width==dense.width && raw.height==dense.height && raw.width==confidence.width && raw.height==confidence.height)
-            val corners=FloatArray(6)
-            frame.transformCoordinates2d(Coordinates2d.TEXTURE_NORMALIZED,floatArrayOf(0f,0f,1f,0f,0f,1f),Coordinates2d.IMAGE_PIXELS,corners)
-            val pose=FloatArray(16); frame.camera.pose.toMatrix(pose,0)
-            val id=String.format(Locale.US,"%06d",frameId)
-            val record=JSONObject().put("id",id).put("frame_timestamp_ns",frame.timestamp).put("rgb_timestamp_ns",rgb.timestamp)
-                .put("raw_timestamp_ns",raw.timestamp).put("dense_timestamp_ns",dense.timestamp).put("confidence_timestamp_ns",confidence.timestamp)
-                .put("raw_depth_new",raw.timestamp!=lastRaw).put("tracking","TRACKING")
-                .put("pose_arcore_column_major",JSONArray(pose.toList())).put("translation_m",JSONArray(frame.camera.pose.translation.toList()))
-                .put("quaternion_xyzw",JSONArray(frame.camera.pose.rotationQuaternion.toList()))
-                .put("texture_intrinsics",intrinsics(frame.camera.textureIntrinsics)).put("image_intrinsics",intrinsics(frame.camera.imageIntrinsics))
-                .put("texture_to_image_pixels",JSONArray((0..2).map { listOf(corners[it*2],corners[it*2+1]) }))
-                .put("rgb_size",JSONArray(listOf(rgb.width,rgb.height))).put("depth_size",JSONArray(listOf(raw.width,raw.height)))
-                .put("display_rotation",rotation)
-            for ((key,name) in listOf("raw" to "raw.bin","dense" to "dense.bin","confidence" to "confidence.bin","rgb" to "rgb.jpg","yuv" to "rgb.yuv")) record.put(key,"$id/$name")
-            val copied=Capture(record,raw.bytes,dense.bytes,confidence.bytes,rgb.bytes)
-            if (output.offer(copied)) { frameId++; lastRaw=raw.timestamp }
-        } catch (_: NotYetAvailableException) { unavailable++ }
+        // Copy and release each image before acquiring the next source.
+        val (rgb, raw, confidence, dense) = readFrameImages(
+            rgb = { copied(frame.acquireCameraImage(), true) },
+            raw = { copied(frame.acquireRawDepthImage16Bits()) },
+            confidence = {
+                frame.acquireRawDepthConfidenceImage().use {
+                    Payload(it.width, it.height, it.timestamp, plane(it, 0, 1))
+                }
+            },
+            dense = { copied(frame.acquireDepthImage16Bits()) },
+            onWait = { name -> waits[name] = (waits[name] ?: 0) + 1 }
+        ) ?: return
+        val size = raw ?: dense ?: confidence
+        require(listOfNotNull(raw, dense, confidence).all { it.width == size?.width && it.height == size.height })
+        val corners=FloatArray(6)
+        frame.transformCoordinates2d(Coordinates2d.TEXTURE_NORMALIZED,floatArrayOf(0f,0f,1f,0f,0f,1f),Coordinates2d.IMAGE_PIXELS,corners)
+        val pose=FloatArray(16); frame.camera.pose.toMatrix(pose,0)
+        val id=String.format(Locale.US,"%06d",frameId)
+        val record=JSONObject().put("id",id).put("frame_timestamp_ns",frame.timestamp).put("rgb_timestamp_ns",rgb.timestamp)
+            .put("android_camera_timestamp_ns",frame.androidCameraTimestamp)
+            .put("raw_depth_new",raw != null && raw.timestamp != lastRaw).put("tracking","TRACKING")
+            .put("pose_arcore_column_major",JSONArray(pose.toList())).put("translation_m",JSONArray(frame.camera.pose.translation.toList()))
+            .put("quaternion_xyzw",JSONArray(frame.camera.pose.rotationQuaternion.toList()))
+            .put("texture_intrinsics",intrinsics(frame.camera.textureIntrinsics)).put("image_intrinsics",intrinsics(frame.camera.imageIntrinsics))
+            .put("texture_to_image_pixels",JSONArray((0..2).map { listOf(corners[it*2],corners[it*2+1]) }))
+            .put("rgb_size",JSONArray(listOf(rgb.width,rgb.height)))
+            .put("depth_size",size?.let { JSONArray(listOf(it.width,it.height)) } ?: JSONObject.NULL)
+            .put("display_rotation",rotation)
+        for ((key, payload) in listOf("raw" to raw, "dense" to dense, "confidence" to confidence)) {
+            record.put(key, payload?.let { "$id/$key.bin" } ?: JSONObject.NULL)
+            record.put("${key}_timestamp_ns", payload?.timestamp ?: JSONObject.NULL)
+        }
+        record.put("rgb", "$id/rgb.jpg").put("yuv", "$id/rgb.yuv")
+        if (output.offer(Capture(record, raw?.bytes, dense?.bytes, confidence?.bytes, rgb.bytes))) {
+            frameId++
+            if (raw != null) lastRaw=raw.timestamp
+        }
     }
     private fun startScan() {
         if (session==null) { status("ARCore must be ready first"); return }
@@ -181,7 +201,7 @@ class MainActivity : Activity(), GLSurfaceView.Renderer {
                 if(destroyed) { created.finish(); pendingWriter=null; starting=false; return@Thread }
                 surface.queueEvent {
                     if(destroyed) { created.finish() } else {
-                        frameId=0; lastRaw=0; lastTimestamp=0; unavailable=0; untracked=0; paused=false; writer=created
+                        frameId=0; lastRaw=-1; lastTimestamp=0; waits.clear(); untracked=0; paused=false; writer=created
                     }
                     pendingWriter=null; starting=false
                 }
@@ -191,7 +211,8 @@ class MainActivity : Activity(), GLSurfaceView.Renderer {
     private fun stopScan() {
         surface.queueEvent {
             val old=writer ?: return@queueEvent
-            saving=true; writer=null; old.finish()
+            saving=true; writer=null
+            old.finish(JSONObject(waits.toMap()).put("untracked", untracked))
             Thread { old.await(); saving=false; status(if(old.failure==null) "Saved ${old.count.get()} frames to ${old.directory.name}" else "Interrupted: ${old.failure}") }.start()
         }
     }

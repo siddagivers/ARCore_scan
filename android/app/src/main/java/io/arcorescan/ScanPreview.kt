@@ -26,17 +26,23 @@ class ScanPreview(context: Context) : View(context) {
     private var lastX=0f; private var lastY=0f
     @Synchronized fun reset() { voxels.clear(); points=emptyList(); image=null; postInvalidate() }
     @Synchronized fun consume(c: Capture) {
-        val f=c.metadata; val size=f.getJSONArray("depth_size"); val w=size.getInt(0); val h=size.getInt(1)
+        val f=c.metadata
+        val size=f.optJSONArray("depth_size")
+        if (size == null) { image=null; postInvalidate(); return }
+        val w=size.getInt(0); val h=size.getInt(1)
         val source=if(mode==2) c.dense else c.raw
-        val depth=ByteBuffer.wrap(source).order(ByteOrder.LITTLE_ENDIAN).asShortBuffer()
+        val depth=source?.let { ByteBuffer.wrap(it).order(ByteOrder.LITTLE_ENDIAN).asShortBuffer() }
         if(mode in 1..3) {
+            image=null
+        }
+        if ((mode in 1..2 && depth != null) || (mode == 3 && c.confidence != null)) {
             val pixels=IntArray(w*h) { i ->
-                val value=if(mode==3) c.confidence[i].toInt() and 255 else min(255,(depth.get(i).toInt() and 65535)*255/5000)
+                val value=if(mode==3) c.confidence!![i].toInt() and 255 else min(255,(depth!!.get(i).toInt() and 65535)*255/5000)
                 if(value==0) Color.BLACK else Color.rgb(value,255-value,128)
             }
             image=Bitmap.createBitmap(pixels,w,h,Bitmap.Config.ARGB_8888)
         }
-        if(f.getBoolean("raw_depth_new")) {
+        if(c.raw != null && c.confidence != null && f.getBoolean("raw_depth_new")) {
             val raw=ByteBuffer.wrap(c.raw).order(ByteOrder.LITTLE_ENDIAN).asShortBuffer()
             val k=f.getJSONObject("texture_intrinsics")
             val sx=w.toFloat()/k.getInt("width"); val sy=h.toFloat()/k.getInt("height")

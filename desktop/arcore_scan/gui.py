@@ -109,6 +109,11 @@ class Window(QtWidgets.QMainWindow):
         try:
             scan=Scan(directory,recover=True); warnings=scan.validate()
             self.scan=scan; self.result=None; self.view.points=np.empty((0,3)); self.view.update()
+            raw_count = sum(f['raw'] is not None for f in scan.frames)
+            dense_count = sum(f['dense'] is not None for f in scan.frames)
+            if raw_count == 0 and dense_count:
+                self.source.setCurrentText('dense')
+            self.log.appendPlainText(f'RGB/pose: {len(scan.frames)} · raw depth: {raw_count} · dense depth: {dense_count}')
             self.timeline.setRange(0,len(scan.frames)-1); self.timeline.setValue(0); self.show_frame()
             self.log.appendPlainText(f'Validated {len(scan.frames)} frames: {directory}\n'+ '\n'.join(warnings))
         except Exception as exc: self.error(str(exc))
@@ -118,7 +123,11 @@ class Window(QtWidgets.QMainWindow):
             raw,dense,conf,rgb=self.scan.load(self.scan.frames[self.timeline.value()])
             mode=self.mode.currentIndex()
             if mode:
-                a=[raw,dense,conf][mode-1].astype(float)
+                plane = [raw,dense,conf][mode-1]
+                if plane is None:
+                    self.preview.setText(f'{self.mode.currentText()} unavailable for this frame')
+                    return
+                a=plane.astype(float)
                 if mode<3: a=np.clip(a/self.maximum.value()/1000*255,0,255)
                 rgb=np.repeat(a.astype('uint8')[...,None],3,axis=2)
             rgb=np.ascontiguousarray(rgb)

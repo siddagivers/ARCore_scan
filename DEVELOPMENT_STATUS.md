@@ -1,7 +1,16 @@
 # Development status
 
-Updated: 2026-12-04. MVP under active implementation. No physical device testing
-has been performed. Do not equate synthetic success with validated phone capture.
+Updated 2026-12-05. A user tested 0.1.0 on a phone and reported zero saved
+frames after 61 missing attempts while tracking, with an empty write queue.
+The old counter combined unavailable images and timestamp rejections, so the
+specific cause on this device cannot be recovered from the screenshot.
+
+Recorder 0.1.1 associates images acquired from the same ARCore frame, preserves
+individual timestamps, and saves RGB/pose when depth or confidence is unavailable.
+The UI reports committed raw/dense image counts, per-source waits, queue drops
+and tracking loss. Desktop 0.1.1 imports both scan versions. Automated regression
+coverage includes depth warm-up, independently arriving streams and distinct
+timestamps. A device retest of 0.1.1 is pending.
 
 ## Implemented
 
@@ -12,7 +21,7 @@ has been performed. Do not equate synthetic success with validated phone capture
 - Stride-aware copying, immediate image cleanup, bounded asynchronous disk queue,
   synced incremental manifest, interrupted-session recovery, local scan selection
   and streaming Storage Access Framework ZIP export (USB or NAS document provider).
-- Shared v1 schema and documented camera basis conversion.
+- Shared v1/v2 schemas and documented camera basis conversion.
 - Python PySide6 GUI, CPU orbit/pan/zoom point/mesh-vertex preview with trajectory,
   frame timeline, RGB/raw/dense/confidence views, validation, cancellable worker.
 - Open3D CPU point merging, confidence/range filtering, voxel downsampling,
@@ -29,11 +38,14 @@ has been performed. Do not equate synthetic success with validated phone capture
 
 - JDK 17.0.17, Android SDK 35, Gradle 8.13, AGP 8.9.2, Kotlin 2.1.20,
   ARCore 1.57.0: assembleDebug, testDebugUnitTest and lintDebug pass.
-- Two JVM tests pass (padded 16-bit samples, interleaved chroma with buffer offset).
+- Five JVM tests pass, covering stride handling and independent acquisition when
+  camera, raw depth, confidence or dense depth is unavailable.
 - Android lint: no issues found. Debug APK built; no device connected via ADB.
-- Python 3.12.16 / Open3D 0.19.0: 15 pytest cases pass. Tests cover matrix basis,
+- The 0.1.1 APK uses the same signing certificate as the 0.1.0 release APK.
+- Python 3.12.16 / Open3D 0.19.0: 18 pytest cases pass. Tests cover matrix basis,
   column-major layout, crop mapping, plane projection, validation, archive safety,
-  interrupted scans, duplicate depth exclusion, cancellation, ICP and all exports.
+  interrupted scans, partial frames, duplicate depth exclusion, cancellation, ICP
+  and all exports.
 - PySide6 offscreen GUI smoke passes, including image/frame loading and 3D rendering.
 - Source desktop self-test passes (TSDF, PLY/STL/OBJ/GLB, Qt window rendering).
 - Frozen Windows x64 package built and its executable --self-test passes,
@@ -41,7 +53,7 @@ has been performed. Do not equate synthetic success with validated phone capture
 - Open3D 0.20.0 was tested and reproduced upstream empty-TSDF regression #7592;
   it was replaced with 0.19.0. Python 3.13 is deliberately not supported.
 
-## GitHub verification
+## GitHub verification of 0.1.0
 
 - Source published to private siddagivers/ARCore_scan, initial commit 076c3f2.
 - Android compilation, two JVM tests and lint pass in GitHub CI.

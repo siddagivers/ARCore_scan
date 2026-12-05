@@ -1,0 +1,210 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/siddagivers/ARCore_scan/schema/frame-v2",
+  "title": "ARCore_scan v2 RGB/pose frame with optional depth streams",
+  "type": "object",
+  "required": [
+    "id",
+    "frame_timestamp_ns",
+    "rgb_timestamp_ns",
+    "raw_timestamp_ns",
+    "dense_timestamp_ns",
+    "confidence_timestamp_ns",
+    "raw_depth_new",
+    "tracking",
+    "depth_size",
+    "rgb_size",
+    "pose_arcore_column_major",
+    "translation_m",
+    "quaternion_xyzw",
+    "texture_intrinsics",
+    "image_intrinsics",
+    "texture_to_image_pixels",
+    "display_rotation",
+    "raw",
+    "dense",
+    "confidence",
+    "rgb",
+    "yuv",
+    "android_camera_timestamp_ns"
+  ],
+  "properties": {
+    "id": {
+      "type": [
+        "string",
+        "integer"
+      ]
+    },
+    "frame_timestamp_ns": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "rgb_timestamp_ns": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "raw_timestamp_ns": {
+      "type": [
+        "integer",
+        "null"
+      ],
+      "minimum": 0
+    },
+    "dense_timestamp_ns": {
+      "type": [
+        "integer",
+        "null"
+      ],
+      "minimum": 0
+    },
+    "confidence_timestamp_ns": {
+      "type": [
+        "integer",
+        "null"
+      ],
+      "minimum": 0
+    },
+    "raw_depth_new": {
+      "type": "boolean"
+    },
+    "tracking": {
+      "const": "TRACKING"
+    },
+    "depth_size": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/size"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "rgb_size": {
+      "$ref": "#/$defs/size"
+    },
+    "pose_arcore_column_major": {
+      "type": "array",
+      "minItems": 16,
+      "maxItems": 16,
+      "items": {
+        "type": "number"
+      }
+    },
+    "translation_m": {
+      "type": "array",
+      "minItems": 3,
+      "maxItems": 3,
+      "items": {
+        "type": "number"
+      }
+    },
+    "quaternion_xyzw": {
+      "type": "array",
+      "minItems": 4,
+      "maxItems": 4,
+      "items": {
+        "type": "number"
+      }
+    },
+    "texture_intrinsics": {
+      "$ref": "#/$defs/intrinsics"
+    },
+    "image_intrinsics": {
+      "$ref": "#/$defs/intrinsics"
+    },
+    "texture_to_image_pixels": {
+      "type": "array",
+      "minItems": 3,
+      "maxItems": 3,
+      "items": {
+        "type": "array",
+        "minItems": 2,
+        "maxItems": 2,
+        "items": {
+          "type": "number"
+        }
+      }
+    },
+    "display_rotation": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 3
+    },
+    "raw": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "dense": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "confidence": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "rgb": {
+      "type": "string"
+    },
+    "yuv": {
+      "type": "string"
+    },
+    "android_camera_timestamp_ns": {
+      "type": "integer",
+      "minimum": 0
+    }
+  },
+  "$defs": {
+    "size": {
+      "type": "array",
+      "minItems": 2,
+      "maxItems": 2,
+      "items": {
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 8192
+      }
+    },
+    "intrinsics": {
+      "type": "object",
+      "required": [
+        "fx",
+        "fy",
+        "cx",
+        "cy",
+        "width",
+        "height"
+      ],
+      "properties": {
+        "fx": {
+          "type": "number",
+          "exclusiveMinimum": 0
+        },
+        "fy": {
+          "type": "number",
+          "exclusiveMinimum": 0
+        },
+        "cx": {
+          "type": "number"
+        },
+        "cy": {
+          "type": "number"
+        },
+        "width": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "height": {
+          "type": "integer",
+          "minimum": 1
+        }
+      }
+    }
+  }
+}

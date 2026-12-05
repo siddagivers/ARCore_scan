@@ -1,5 +1,11 @@
 # ARCore_scan
 
+Use the 0.1.1 desktop app for scans from the 0.1.1 Android recorder. The desktop
+also reads 0.1.0 scans. On the phone, **Saved** counts committed RGB/pose frames.
+**Raw** and **Dense** count frames containing each depth image. If they stay at
+zero, aim at a well-lit textured object about a metre away and move sideways
+slowly. The per-stream wait counts also appear in exported metadata after Stop.
+
 Offline room/object scanning with a Kotlin ARCore recorder and a Python
 PySide6/Open3D reconstruction application for Windows and Linux. CPU processing
 works without CUDA, external sensors or a cloud service.
@@ -30,7 +36,9 @@ verification and remaining features.
 Scans remain in app-specific external storage under
 `Android/data/io.arcorescan/files/scans/`. Uninstalling the app can remove them:
 export scans before uninstalling. A four-frame queue drops captures if disk
-storage cannot keep up. Missing depth and tracking-loss frames are skipped.
+storage cannot keep up. A missing depth image is recorded as unavailable. Each
+saved frame contains a tracked pose and a camera image. Reconstruction uses the
+frames that contain the selected depth source.
 
 ## Desktop setup
 

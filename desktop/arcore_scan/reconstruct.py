@@ -29,17 +29,25 @@ def reconstruct(scan, settings, mesh=False, progress=lambda value: None, cancell
     for i, f in enumerate(scan.frames):
         if cancelled():
             raise InterruptedError('Reconstruction cancelled')
-        # Even dense integration uses only frames with fresh raw measurements,
-        # avoiding correlated reprojected depth being overweighted.
-        if f['raw_timestamp_ns'] in integrated:
+        # Older scans used the raw timestamp as the gate for both sources.
+        stamp = f['raw_timestamp_ns']
+        if scan.partial:
+            stamp = f[settings.source + '_timestamp_ns']
+        if stamp is None or stamp in integrated:
             continue
-        integrated.add(f['raw_timestamp_ns'])
+        if settings.source == 'raw' and settings.confidence > 0 and f['confidence'] is None:
+            continue
+        integrated.add(stamp)
         raw, dense, confidence, rgb = scan.load(f)
         depth = raw if settings.source == 'raw' else dense
         # Raw confidence only describes raw pixels. Dense mode has no dense confidence;
         # applying sparse raw confidence to it would silently erase dense coverage.
-        quality = confidence if settings.source == 'raw' else np.full(depth.shape, 255, dtype=np.uint8)
-        points, colors = project(f, depth, quality, rgb, settings.minimum, settings.maximum, settings.confidence, settings.step)
+        quality = confidence if settings.source == 'raw' else None
+        if quality is None:
+            # Only used when confidence filtering is disabled or dense depth is selected.
+            quality = np.zeros(depth.shape, dtype=np.uint8)
+        threshold = settings.confidence if settings.source == 'raw' else 0
+        points, colors = project(f, depth, quality, rgb, settings.minimum, settings.maximum, threshold, settings.step)
         part = o3d.geometry.PointCloud()
         part.points = o3d.utility.Vector3dVector(points)
         part.colors = o3d.utility.Vector3dVector(colors)
@@ -52,7 +60,7 @@ def reconstruct(scan, settings, mesh=False, progress=lambda value: None, cancell
         if mesh:
             aligned, valid = aligned_rgb(f, rgb)
             filtered = depth.copy()
-            filtered[(quality < settings.confidence) | ~valid | (depth < settings.minimum*1000) | (depth > settings.maximum*1000)] = 0
+            filtered[(quality < threshold) | ~valid | (depth < settings.minimum*1000) | (depth > settings.maximum*1000)] = 0
             color = o3d.geometry.Image(aligned)
             d = o3d.geometry.Image(np.ascontiguousarray(filtered))
             rgbd = o3d.geometry.RGBDImage.create_from_color_and_depth(color, d, depth_scale=1000., depth_trunc=settings.maximum, convert_rgb_to_intensity=False)
@@ -65,12 +73,19 @@ def reconstruct(scan, settings, mesh=False, progress=lambda value: None, cancell
             if len(cloud.points) > 2_000_000:
                 cloud = cloud.voxel_down_sample(settings.voxel)
         progress(round(100*(i+1)/len(scan.frames)))
+    progress(100)
+    if not integrated:
+        if settings.source == 'raw' and settings.confidence and any(f['raw'] for f in scan.frames):
+            raise ValueError('Raw depth is missing confidence. Set raw confidence to 0 or use dense depth.')
+        raise ValueError(f'No {settings.source} depth was recorded. Inspect other streams in the frame viewer.')
     if mesh:
         result = volume.extract_triangle_mesh()
         if not len(result.triangles):
             raise ValueError('No surface reconstructed; try dense depth or a larger voxel size')
         result.compute_vertex_normals()
         return result
+    if not len(cloud.points):
+        raise ValueError('No valid depth samples within the current distance and confidence settings.')
     cloud = cloud.voxel_down_sample(settings.voxel)
     if settings.outliers and len(cloud.points) > 20:
         cloud, _ = cloud.remove_statistical_outlier(nb_neighbors=20, std_ratio=2.)

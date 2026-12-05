@@ -9,6 +9,7 @@ import numpy as np
 from PIL import Image
 
 VERSION = "arcore-scan/1"
+PARTIAL_VERSION = "arcore-scan/2"
 
 def safe_path(root, relative):
     if not isinstance(relative, str) or "\\" in relative or ":" in relative:
@@ -49,7 +50,8 @@ class Scan:
     def __init__(self, directory, recover=False):
         self.root = Path(directory).resolve()
         self.metadata = json.loads((self.root / "metadata.json").read_text())
-        if self.metadata.get("schema") != VERSION:
+        self.partial = self.metadata.get("schema") == PARTIAL_VERSION
+        if self.metadata.get("schema") not in (VERSION, PARTIAL_VERSION):
             raise ValueError("Unsupported scan schema")
         self.warnings = []
         self.frames = []
@@ -70,7 +72,8 @@ class Scan:
             raise ValueError("Frame count mismatch")
 
     def validate(self):
-        schema = json.loads(files('arcore_scan').joinpath('frame.schema.json').read_text())
+        schema_name = 'frame-v2.schema.json' if self.partial else 'frame.schema.json'
+        schema = json.loads(files('arcore_scan').joinpath(schema_name).read_text())
         validator = Draft202012Validator(schema)
         previous = -1
         raw_seen = set()
@@ -104,25 +107,32 @@ class Scan:
             corners = np.asarray(f['texture_to_image_pixels'], dtype=float)
             if corners.shape != (3,2) or not np.isfinite(corners).all() or abs(np.linalg.det(np.stack([corners[1]-corners[0], corners[2]-corners[0]]))) < 1e-8:
                 raise ValueError("Invalid RGB alignment")
-            if f['raw_depth_new'] != (f['raw_timestamp_ns'] not in raw_seen):
+            raw_ts = f['raw_timestamp_ns']
+            if f['raw_depth_new'] != (raw_ts is not None and raw_ts not in raw_seen):
                 raise ValueError("Incorrect new/reprojected raw-depth flag")
             raw_seen.add(f['raw_timestamp_ns'])
-            for key in ("frame_timestamp_ns", "rgb_timestamp_ns", "raw_timestamp_ns", "dense_timestamp_ns", "confidence_timestamp_ns"):
-                if not isinstance(f[key], int) or f[key] <= 0:
-                    raise ValueError("Invalid sensor timestamp")
-            if f['rgb_timestamp_ns'] != f['frame_timestamp_ns']:
+            for source in ('raw', 'dense', 'confidence'):
+                if (f[source] is None) != (f[source + '_timestamp_ns'] is None):
+                    raise ValueError(f'Inconsistent {source} path and timestamp')
+            has_depth_grid = any(f[source] is not None for source in ('raw', 'dense', 'confidence'))
+            if has_depth_grid != (f['depth_size'] is not None):
+                raise ValueError('Inconsistent depth dimensions')
+            if not self.partial and f['rgb_timestamp_ns'] != f['frame_timestamp_ns']:
                 raise ValueError("RGB and camera pose timestamps differ")
-            if f['confidence_timestamp_ns'] != f['raw_timestamp_ns']:
+            if not self.partial and f['confidence_timestamp_ns'] != f['raw_timestamp_ns']:
                 raise ValueError("Raw depth and confidence timestamps differ")
             self.load(f)
         return self.warnings
 
     def load(self, f):
-        w, h = f['depth_size']
-        if not (0 < w <= 8192 and 0 < h <= 8192):
-            raise ValueError("Invalid depth dimensions")
         arrays = []
         for key, dtype in (("raw", '<u2'), ("dense", '<u2'), ("confidence", 'u1')):
+            if self.partial and f[key] is None:
+                arrays.append(None)
+                continue
+            w, h = f['depth_size']
+            if not (0 < w <= 8192 and 0 < h <= 8192):
+                raise ValueError("Invalid depth dimensions")
             path = safe_path(self.root, f[key])
             expected = w*h*np.dtype(dtype).itemsize
             if path.stat().st_size != expected:
