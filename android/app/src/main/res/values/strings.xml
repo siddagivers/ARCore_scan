@@ -4,4 +4,7 @@
     <string name="last_export">Last export details</string>
     <string name="zip_filename">%1$s.zip</string>
     <string name="scan_time_suffix">Each scan name ends with its date and time.</string>
+    <string name="highest_rgb">Select highest RGB · %1$s</string>
+    <string name="check_updates">Check for app update</string>
+    <string name="send_scan">Send to…</string>
 </resources>

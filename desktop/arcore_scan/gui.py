@@ -21,7 +21,27 @@ class Viewport(QtWidgets.QWidget):
         self.show_path = False
         self.image = None
         self.image_key = None
+        self.model = self.gpu = None
+        self.gpu_error = ''
+        if QtGui.QGuiApplication.platformName() == 'windows':
+            from .gpu_view import GpuView
+            self.gpu = GpuView(self)
+    def cpu_fallback(self):
+        if self.gpu:
+            self.gpu_error = self.gpu.problem or 'OpenGL context unavailable'
+            self.gpu.hide()
+        self.update()
+    def resizeEvent(self,event):
+        super().resizeEvent(event)
+        if self.gpu: self.gpu.setGeometry(self.rect())
+    def update(self):
+        super().update()
+        if self.gpu and self.gpu.isVisible(): self.gpu.update()
     def set_scan(self, scan):
+        self.model = None
+        if self.gpu:
+            self.gpu.hide()
+            self.gpu.uploaded = None
         self.surface = None
         self.image = self.image_key = None
         self.points = np.empty((0, 3))
@@ -43,7 +63,8 @@ class Viewport(QtWidgets.QWidget):
         self.update()
     def set_result(self,result,scan):
         self.set_scan(scan)
-        if hasattr(result, 'triangles'):
+        self.model = result
+        if hasattr(result, 'triangles') and (self.gpu is None or self.gpu_error):
             self.surface = SurfaceView(result)
         points=np.asarray(result.points if hasattr(result,'points') else result.vertices)
         colors=np.asarray(result.colors if hasattr(result,'colors') else result.vertex_colors)
@@ -55,8 +76,14 @@ class Viewport(QtWidgets.QWidget):
             self.yaw = math.atan2(toward_camera[0], toward_camera[2])
             self.pitch = .18
             self.fit()
+        if self.gpu and not self.gpu_error:
+            self.gpu.setGeometry(self.rect()); self.gpu.show()
+            if not self.gpu.isValid(): self.cpu_fallback()
         self.update()
     def paintEvent(self,event):
+        if self.gpu and not self.gpu.isHidden() and self.model is not None: return
+        if self.surface is None and hasattr(self.model,'triangles'):
+            self.surface = SurfaceView(self.model)
         p=QtGui.QPainter(self); p.fillRect(self.rect(),QtGui.QColor('#15202b'))
         if not len(self.points) and not (self.show_path and len(self.path)):
             text = 'Click Reconstruct to build the model' if len(self.path) else 'Import a scan to get started'
@@ -127,7 +154,18 @@ class Window(QtWidgets.QMainWindow):
         self.refine.setToolTip('Experimental local correction. Trajectory shows original recorded ARCore poses. No loop closure.')
         self.mesh=QtWidgets.QCheckBox('Build surface mesh (TSDF)'); self.mesh.setChecked(True); form.addRow(self.mesh)
         self.photos=QtWidgets.QCheckBox('Use camera photos for texture'); self.photos.setChecked(True); form.addRow(self.photos)
-        self.mesh.toggled.connect(self.photos.setEnabled)
+        self.detail = QtWidgets.QCheckBox('Detailed textures (up to 8K)'); form.addRow(self.detail)
+        self.consistency = QtWidgets.QCheckBox('Reject conflicting dense depth'); form.addRow(self.consistency)
+        windows = sys.platform == 'win32'
+        self.detail.setVisible(windows); self.consistency.setVisible(windows)
+        self.detail.setChecked(windows); self.consistency.setChecked(windows)
+        def update_mesh_options():
+            self.photos.setEnabled(self.mesh.isChecked())
+            self.detail.setEnabled(self.mesh.isChecked() and self.photos.isChecked())
+            self.consistency.setEnabled(self.mesh.isChecked() and self.source.currentText() == 'dense')
+        self.mesh.toggled.connect(update_mesh_options)
+        self.photos.toggled.connect(update_mesh_options)
+        self.source.currentTextChanged.connect(update_mesh_options)
         self.build=QtWidgets.QPushButton('Reconstruct'); form.addRow(self.build); self.build.clicked.connect(self.start)
         self.cancel=QtWidgets.QPushButton('Cancel'); form.addRow(self.cancel); self.cancel.clicked.connect(self.stop)
         self.save=QtWidgets.QPushButton('Export PLY / STL / OBJ / GLB'); form.addRow(self.save); self.save.clicked.connect(self.save_result)
@@ -191,7 +229,8 @@ class Window(QtWidgets.QMainWindow):
         except Exception as exc: self.error(str(exc))
     def start(self):
         if self.scan is None: self.error('Import a scan first'); return
-        settings=Settings(source=self.source.currentText(),confidence=self.conf.value(),minimum=self.minimum.value(),maximum=self.maximum.value(),voxel=self.voxel.value(),truncation=self.trunc.value(),outliers=self.outliers.isChecked(),refine=self.refine.isChecked(),photo_textures=self.photos.isChecked())
+        settings=Settings(source=self.source.currentText(),confidence=self.conf.value(),minimum=self.minimum.value(),maximum=self.maximum.value(),voxel=self.voxel.value(),truncation=self.trunc.value(),outliers=self.outliers.isChecked(),refine=self.refine.isChecked(),photo_textures=self.photos.isChecked(),
+                          consistent_depth=self.consistency.isChecked(), detailed_textures=self.detail.isChecked())
         self.worker=Worker(self.scan,settings,self.mesh.isChecked()); self.bar.setValue(0)
         self.worker.progress.connect(self.bar.setValue); self.worker.done.connect(self.completed); self.worker.failed.connect(self.error); self.worker.finished.connect(self.finished)
         for b in (self.open,self.archive,self.build,self.save): b.setEnabled(False)

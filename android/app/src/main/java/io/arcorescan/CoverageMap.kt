@@ -29,8 +29,35 @@ internal class CoverageMap(private val limit: Int = 60_000) {
         }
     }
 
-    fun supported(x: Float, y: Float, z: Float): Boolean =
-        cells[key(x,y,z)]?.let { it.secondView && it.rawSupport } ?: false
+    // 0 = unseen, 1 = recorded, 2 = multi-view with raw depth support.
+    fun evidence(x: Float, y: Float, z: Float): Int {
+        val cell = cells[key(x,y,z)] ?: return 0
+        return if (cell.secondView && cell.rawSupport) 2 else 1
+    }
+
+    fun supported(x: Float, y: Float, z: Float) = evidence(x,y,z) == 2
+}
+
+/** Classify a screen tile only when its four sampled corners agree on a continuous surface. */
+internal fun coverageTiles(samples: IntArray, mm: IntArray, columns: Int, rows: Int, detailed: Boolean): IntArray {
+    val covered = 0x8034e981.toInt()
+    val recorded = 0x6749b6ff
+    val revisit = 0x56ffae35
+    return IntArray((columns-1)*(rows-1)) { tile ->
+        val a = tile/(columns-1)*columns + tile%(columns-1)
+        val b = a+1
+        val c = a+columns
+        val d = c+1
+        val near = minOf(mm[a],mm[b],mm[c],mm[d])
+        val far = maxOf(mm[a],mm[b],mm[c],mm[d])
+        when {
+            near == 0 || far-near > 100+near*.05f -> 0
+            minOf(samples[a],samples[b],samples[c],samples[d]) == 2 -> covered
+            minOf(samples[a],samples[b],samples[c],samples[d]) >= 1 -> recorded
+            detailed -> revisit
+            else -> 0
+        }
+    }
 }
 
 internal class DepthProjector(private val pose: FloatArray, private val fx: Float, private val fy: Float,

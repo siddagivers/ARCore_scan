@@ -26,10 +26,13 @@ class MainActivity : Activity(), GLSurfaceView.Renderer {
     private lateinit var preview: ScanPreview
     private var session: Session? = null
     private val background = CameraBackground()
+    private val cloudRenderer = CloudRenderer()
+    private var captureSize = ""
     @Volatile private var writer: ScanWriter? = null
     @Volatile private var paused = false
     @Volatile private var fps = 5
     private lateinit var exports: ScanExport
+    private lateinit var updater: ReleaseUpdate
     private val prefs by lazy { getSharedPreferences("recorder", MODE_PRIVATE) }
     private var defaultCamera: CameraConfig? = null
     private var cameraProfiles = emptyList<CameraConfig>()
@@ -50,7 +53,9 @@ class MainActivity : Activity(), GLSurfaceView.Renderer {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         exports = ScanExport(this, ::status)
+        updater = ReleaseUpdate(this, ::status)
         exports.restore(savedInstanceState)
+        updater.restore(savedInstanceState)
         fps = prefs.getInt("fps", 5)
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         val layout = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
@@ -73,12 +78,16 @@ class MainActivity : Activity(), GLSurfaceView.Renderer {
         button("Export") { selectExport() }
         layout.addView(controls)
         val options = LinearLayout(this)
-        val views=Spinner(this).apply { adapter=ArrayAdapter(this@MainActivity,android.R.layout.simple_spinner_dropdown_item,arrayOf("Camera","Raw depth","Dense depth","Raw confidence","3D preview","Scan coverage")); setSelection(5) }
+        val views=Spinner(this).apply { adapter=ArrayAdapter(this@MainActivity,android.R.layout.simple_spinner_dropdown_item,arrayOf("Camera","Raw depth","Dense depth","Raw confidence","3D preview","Scan coverage")); setSelection(0) }
         views.onItemSelectedListener=object : AdapterView.OnItemSelectedListener {
             override fun onItemSelected(parent: AdapterView<*>?, view: android.view.View?, position: Int, id: Long) { preview.mode=position; preview.invalidate() }
             override fun onNothingSelected(parent: AdapterView<*>?) {}
         }
         options.addView(views, LinearLayout.LayoutParams(0,-2,1f))
+        options.addView(Button(this).apply { setText(R.string.send_scan); setOnClickListener {
+            if(writer!=null || exports.busy || starting || saving) status("Finish recording or exporting first")
+            else exports.selectScan(share=true)
+        } })
         options.addView(Button(this).apply { setText(R.string.settings); setOnClickListener { settings() } })
         layout.addView(options)
         setContentView(layout)
@@ -109,6 +118,7 @@ class MainActivity : Activity(), GLSurfaceView.Renderer {
                         prefs.edit().remove("profile").apply()
                         status("Saved camera unavailable. Using the default rear camera.")
                     }
+                    preview.reset()
                     session = newSession
                 } catch (e: Exception) { newSession.close(); throw e }
             }
@@ -134,7 +144,7 @@ class MainActivity : Activity(), GLSurfaceView.Renderer {
     private fun settings() {
         if (writer != null || starting || saving || exports.busy) { status("Finish recording or exporting before changing settings"); return }
         val current = RecorderOptions(prefs.getString("profile", "").orEmpty(), fps, prefs.getString("prefix", "Scan") ?: "Scan")
-        showRecorderSettings(cameraProfiles, defaultCamera, current, exports.folderLabel, exports.receipt) { next, destination ->
+        showRecorderSettings(cameraProfiles, defaultCamera, current, exports.folderLabel, exports.receipt, updater::check) { next, destination ->
             val changed = next.profile != current.profile
             if (changed && !switchCamera(next.profile)) return@showRecorderSettings false
             prefs.edit().putString("profile", next.profile).putInt("fps", next.fps).putString("prefix", next.prefix).apply()
@@ -153,6 +163,7 @@ class MainActivity : Activity(), GLSurfaceView.Renderer {
         val previous = active.cameraConfig
         try {
             active.pause()
+            preview.reset()
             active.cameraConfig = target
             configureDepth(active)
             active.resume()
@@ -187,7 +198,7 @@ class MainActivity : Activity(), GLSurfaceView.Renderer {
     override fun onDestroy() {
         destroyed=true; writer?.finish(); pendingWriter?.finish(); session?.close(); super.onDestroy()
     }
-    override fun onSurfaceCreated(gl: GL10?, config: EGLConfig?) { background.create(); textureBound = false }
+    override fun onSurfaceCreated(gl: GL10?, config: EGLConfig?) { background.create(); cloudRenderer.resetContext(); textureBound = false }
     override fun onSurfaceChanged(gl: GL10?, w: Int, h: Int) { width = w; height = h; GLES20.glViewport(0,0,w,h) }
     override fun onDrawFrame(gl: GL10?) {
         GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT)
@@ -201,7 +212,8 @@ class MainActivity : Activity(), GLSurfaceView.Renderer {
             active.setDisplayGeometry(rotation, width, height)
             val frame = active.update()
             if (frame.timestamp == 0L) return
-            background.draw(frame)
+            if (preview.mode == 4) cloudRenderer.draw(preview.cloud(),width,height,preview.yaw,preview.pitch,preview.zoom)
+            else background.draw(frame)
             val output = writer
             if (output != null && !paused && frame.timestamp-lastTimestamp >= 1_000_000_000L/fps) {
                 lastTimestamp = frame.timestamp
@@ -214,7 +226,7 @@ class MainActivity : Activity(), GLSurfaceView.Renderer {
                     val counts = "Saved ${output.count.get()} · raw ${output.rawCount.get()} · dense ${output.denseCount.get()}"
                     val reasons = waits.entries.joinToString { "${it.key} ${it.value}" }
                     val tracking = if (frame.camera.trackingState == TrackingState.TRACKING) "Tracking" else "Tracking paused (${frame.camera.trackingFailureReason})"
-                    status("$tracking · ${if (paused) "paused" else "recording"}\n$counts\nWaits: ${reasons.ifEmpty { "none" }} · untracked $untracked · queue drops ${output.dropped.get()}")
+                    status("$tracking · ${if (paused) "paused" else "recording"}\n$counts $captureSize\nWaits: ${reasons.ifEmpty { "none" }} · untracked $untracked · queue drops ${output.dropped.get()}")
                 }
             }
         } catch (e: Exception) { status("Capture error: ${e.message}") }
@@ -266,6 +278,7 @@ class MainActivity : Activity(), GLSurfaceView.Renderer {
         }
         record.put("rgb", "$id/rgb.jpg").put("yuv", "$id/rgb.yuv")
         if (output.offer(Capture(record, raw?.bytes, dense?.bytes, confidence?.bytes, rgb.bytes))) {
+            captureSize = "· RGB ${rgb.width}×${rgb.height}" + (size?.let { " · depth ${it.width}×${it.height}" } ?: "")
             frameId++
             if (raw != null) lastRaw=raw.timestamp
         }
@@ -291,7 +304,7 @@ class MainActivity : Activity(), GLSurfaceView.Renderer {
                 if(destroyed) { created.finish(); pendingWriter=null; starting=false; return@Thread }
                 surface.queueEvent {
                     if(destroyed) { created.finish() } else {
-                        frameId=0; lastRaw=-1; lastTimestamp=0; waits.clear(); untracked=0; paused=false; writer=created
+                        captureSize=""; frameId=0; lastRaw=-1; lastTimestamp=0; waits.clear(); untracked=0; paused=false; writer=created
                     }
                     pendingWriter=null; starting=false
                 }
@@ -313,10 +326,12 @@ class MainActivity : Activity(), GLSurfaceView.Renderer {
     override fun onSaveInstanceState(state: Bundle) {
         super.onSaveInstanceState(state)
         exports.saveState(state)
+        updater.saveState(state)
     }
     @Deprecated("Storage Access Framework picker result")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
         exports.result(requestCode, resultCode, data)
+        updater.returned(requestCode)
     }
 }

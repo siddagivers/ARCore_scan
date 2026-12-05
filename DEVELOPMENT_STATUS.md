@@ -1,5 +1,30 @@
 # Development status
 
+## Windows and Android 0.1.4
+
+The regular Android camera now shades saved surfaces blue and well-covered
+surfaces green as you revisit them during the same scan. Scan coverage also
+shades areas needing frames amber. Both use depth from the current viewpoint,
+reject tiles across depth discontinuities, and update the world map only after
+the writer commits frames. The 3D point preview uses OpenGL ES. Settings
+exposes the highest ARCore RGB profile, targets up to 30 FPS, and a manual
+private GitHub update check. **Send to…** opens the Android Share menu with a
+verified scan ZIP. The APK has version code 5 and the same signer as 0.1.3.
+Android assembled successfully, all 15 JVM tests passed, and lint reported
+zero issues. No Android device was connected. Physical camera alignment,
+sustained capture rate, sharing to another app and installation from the
+updater still need on-device verification.
+
+The Windows preview keeps geometry and textures on the graphics card. Native
+rendering of a textured synthetic mesh and point cloud was checked on AMD
+Radeon Graphics. The software renderer remains available when OpenGL fails.
+All 22 desktop tests passed. Detailed textures can use up to 96 viewpoints
+and an 8192-pixel atlas. Dense fusion can suppress foreground depth that
+several independent views contradict. The recovered room GLB was rebuilt
+and reopened locally with 582,359 triangles, 202,116 of them photo-textured.
+The previous build photo-textured 166,932 of 583,095 triangles using the
+same distance and voxel settings. These counts measure texture coverage.
+
 ## Windows and Android 0.1.3
 
 The Windows app bakes camera photos into a UV atlas, checks reprojections

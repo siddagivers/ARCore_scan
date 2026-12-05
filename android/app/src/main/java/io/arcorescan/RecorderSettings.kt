@@ -7,7 +7,7 @@ import android.widget.*
 import com.google.ar.core.CameraConfig
 
 internal data class RecorderOptions(val profile: String, val fps: Int, val prefix: String)
-internal val captureRates = listOf(3, 5, 10)
+internal val captureRates = listOf(3, 5, 10, 15, 30)
 
 internal fun CameraConfig.profileKey() = listOf(cameraId, imageSize, textureSize, fpsRange.lower,
     fpsRange.upper, depthSensorUsage.name, stereoCameraUsage.name).joinToString("|")
@@ -20,7 +20,7 @@ internal enum class Destination { ASK, KEEP, CHOOSE }
 
 internal fun Activity.showRecorderSettings(
     profiles: List<CameraConfig>, default: CameraConfig?, options: RecorderOptions,
-    folder: String?, receipt: String?, save: (RecorderOptions, Destination) -> Boolean
+    folder: String?, receipt: String?, checkUpdates: ()->Unit, save: (RecorderOptions, Destination) -> Boolean
 ) {
     val form = LinearLayout(this).apply {
         orientation = LinearLayout.VERTICAL
@@ -37,8 +37,18 @@ internal fun Activity.showRecorderSettings(
     val keys = listOf("") + profiles.map { it.profileKey() }
     val automatic = default?.let { "Automatic · rear ${it.cameraId} · RGB ${it.imageSize}" } ?: "Automatic"
     val profile = choices(listOf(automatic) + profiles.map { it.profileLabel() }, keys.indexOf(options.profile))
+    val largest=profiles.maxWithOrNull(compareBy<CameraConfig> { it.imageSize.width.toLong()*it.imageSize.height }
+        .thenBy { it.depthSensorUsage==CameraConfig.DepthSensorUsage.REQUIRE_AND_USE }.thenBy { it.fpsRange.upper })
+    if(largest!=null) {
+        form.addView(Button(this).apply {
+            text=getString(R.string.highest_rgb,largest.imageSize.toString())
+            setOnClickListener { profile.setSelection(keys.indexOf(largest.profileKey())) }
+        })
+    }
+    label("RGB is the saved camera image. ARCore supplies depth at a separate resolution.")
     label("Saved frames per second")
     val rate = choices(captureRates.map { "$it FPS" }, captureRates.indexOf(options.fps))
+    label("Target rate. Saved frames and queue drops show whether storage keeps up.")
     label("Scan name prefix")
     val prefix = EditText(this).apply { setSingleLine(); inputType = InputType.TYPE_CLASS_TEXT; setText(options.prefix) }
     form.addView(prefix)
@@ -63,6 +73,9 @@ internal fun Activity.showRecorderSettings(
         .setView(ScrollView(this).apply { addView(form) }).setPositiveButton("Save", null)
         .setNegativeButton("Cancel", null).create()
     dialog.setOnShowListener {
+        form.addView(Button(this).apply {
+            setText(R.string.check_updates); setOnClickListener { dialog.dismiss(); checkUpdates() }
+        })
         dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
             val name = prefix.text.toString().trim()
             if (!ScanNames.valid(name) || name.length > 48) {

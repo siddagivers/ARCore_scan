@@ -15,6 +15,8 @@ class Settings:
     outliers: bool = False
     refine: bool = False
     photo_textures: bool = False
+    consistent_depth: bool = False
+    detailed_textures: bool = False
     def validate(self):
         if self.source not in ('raw','dense') or not 0 <= self.confidence <= 255 or not 0 < self.minimum < self.maximum or not 0 < self.voxel < self.truncation or self.step < 1:
             raise ValueError('Invalid reconstruction parameters')
@@ -28,6 +30,10 @@ def reconstruct(scan, settings, mesh=False, progress=lambda value: None, cancell
     integrated = set()
     photo_views = []
     bake = mesh and settings.photo_textures
+    consistency = None
+    if mesh and settings.consistent_depth and settings.source == 'dense':
+        from .depth_consistency import DepthConsistency
+        consistency = DepthConsistency(scan)
     previous_cloud = None
     for i, f in enumerate(scan.frames):
         if cancelled():
@@ -66,6 +72,8 @@ def reconstruct(scan, settings, mesh=False, progress=lambda value: None, cancell
             aligned, valid = aligned_rgb(f, rgb)
             filtered = depth.copy()
             filtered[(quality < threshold) | ~valid | (depth < settings.minimum*1000) | (depth > settings.maximum*1000)] = 0
+            if consistency is not None:
+                filtered = consistency.filter(i, filtered)
             color = o3d.geometry.Image(aligned)
             d = o3d.geometry.Image(np.ascontiguousarray(filtered))
             rgbd = o3d.geometry.RGBDImage.create_from_color_and_depth(color, d, depth_scale=1000., depth_trunc=settings.maximum, convert_rgb_to_intensity=False)

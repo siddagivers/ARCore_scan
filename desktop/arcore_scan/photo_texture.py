@@ -6,9 +6,9 @@ from .geometry import color_coordinates, depth_intrinsics
 from .scan import safe_path
 
 
-def select_views(scan, views, cancelled):
+def select_views(scan, views, cancelled, limit=48):
     """Cover distinct camera positions and orientations; prefer sharp frames among nearby poses."""
-    pool = np.linspace(0,len(views)-1,min(144,len(views)),dtype=int)
+    pool = np.linspace(0,len(views)-1,min(3*limit,len(views)),dtype=int)
     poses = np.stack([views[i][1] for i in pool])
     quality = []
     for i in pool:
@@ -22,7 +22,7 @@ def select_views(scan, views, cancelled):
     nearest = np.full(len(pool),np.inf)
     selected = []
     index = int(np.argmax(quality))
-    for _ in range(min(48,len(pool))):
+    for _ in range(min(limit,len(pool))):
         selected.append(views[pool[index]])
         dist = np.linalg.norm(poses[:,:3,3]-poses[index,:3,3],axis=1)
         forward = 1 - np.clip(poses[:,:3,2] @ poses[index,:3,2],-1,1)
@@ -41,11 +41,12 @@ def bake_photos(mesh, scan, views, settings, progress, cancelled):
     if not views:
         return
     # Keep atlas memory bounded while sampling viewpoints across the whole scan.
-    chosen = select_views(scan, views, cancelled)
+    chosen = select_views(scan, views, cancelled, 96 if settings.detailed_textures else 48)
+    side = 8192 if settings.detailed_textures else 4096
     max_w, max_h = np.max([f['rgb_size'] for f, _ in chosen], axis=0)
     cols = max(1, int(np.ceil(np.sqrt(len(chosen)*max_h/max_w))))
     rows = (len(chosen) + cols - 1) // cols
-    scale = min(1., (4096//cols-4)/max_w, (4096//rows-4)/max_h)
+    scale = min(1., (side//cols-4)/max_w, (side//rows-4)/max_h)
     tw, th = round(max_w*scale)+4, round(max_h*scale)+4
     atlas = np.zeros((th*rows, tw*cols, 3), dtype=np.uint8)
     verts = np.asarray(mesh.vertices, dtype=np.float32)

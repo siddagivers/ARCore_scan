@@ -20,24 +20,45 @@ class ScanPreview(context: Context) : View(context) {
     @Volatile var mode = 0
     private val paint=Paint()
     private val imageRect=android.graphics.Rect()
-    private val center=FloatArray(3)
-    private var image: Bitmap? = null
-    private var points=emptyList<FloatArray>()
-    private val voxels=LinkedHashMap<String,FloatArray>()
-    private val coverage = CoverageMap()
-    private val columns = 9
-    private val rows = 13
-    private val displayGrid = FloatArray(columns*rows*2) { i ->
-        if (i%2 == 0) ((i/2)%columns + .5f)/columns else ((i/2)/columns + .5f)/rows
+    private var dirtyCloud = true
+    private var snapshot = PointCloud(FloatArray(0), FloatArray(3))
+    @Volatile private var pointCount = 0
+    @Synchronized internal fun cloud(): PointCloud {
+        if (!dirtyCloud) return snapshot
+        val coords = FloatArray(voxels.size*3)
+        val center = FloatArray(3)
+        if (coords.isNotEmpty()) {
+            val lo = FloatArray(3) { Float.POSITIVE_INFINITY }
+            val hi = FloatArray(3) { Float.NEGATIVE_INFINITY }
+            var i = 0
+            for (p in voxels.values) for (a in 0..2) {
+                coords[i++] = p[a]
+                lo[a] = min(lo[a],p[a])
+                hi[a] = max(hi[a],p[a])
+            }
+            for (a in 0..2) center[a] = (lo[a]+hi[a])/2
+        }
+        snapshot = PointCloud(coords,center)
+        dirtyCloud = false
+        return snapshot
     }
-    @Volatile private var overlay = ByteArray(0)
+    private var image: Bitmap? = null
+    private val voxels=LinkedHashMap<Long,FloatArray>()
+    private val coverage = CoverageMap()
+    private val columns = 33
+    private val rows = 49
+    private val displayGrid = FloatArray(columns*rows*2) { i ->
+        if (i%2 == 0) ((i/2)%columns).toFloat()/(columns-1) else ((i/2)/columns).toFloat()/(rows-1)
+    }
+    @Volatile private var overlay: Bitmap? = null
+    @Volatile private var hasEvidence = false
     @Volatile private var guidance = "Start recording to see coverage"
     private var lastCoverage = -1L
-    private var yaw=.3f
-    private var pitch=-.2f
-    private var zoom=100f
+    @Volatile var yaw=.3f
+    @Volatile var pitch=-.2f
+    @Volatile var zoom=100f
     private var lastX=0f; private var lastY=0f
-    @Synchronized fun reset() { synchronized(coverage) { coverage.clear() }; overlay=ByteArray(0); voxels.clear(); points=emptyList(); image=null; postInvalidate() }
+    @Synchronized fun reset() { synchronized(coverage) { coverage.clear() }; overlay=null; hasEvidence=false; voxels.clear(); pointCount=0; dirtyCloud=true; image=null; postInvalidate() }
     private fun rememberCoverage(c: Capture, w: Int, h: Int) {
         val f = c.metadata
         val source = c.dense ?: c.raw ?: return
@@ -60,22 +81,29 @@ class ScanPreview(context: Context) : View(context) {
                 abs((raw.get(i).toInt() and 65535)-mm) < 70 + mm*.02f
             project.world(u.toFloat(), v.toFloat(), mm*.001f, p)
             coverage.observe(p[0],p[1],p[2],pose,stamp,confident)
+            hasEvidence=true
         }
     }
     // Sample current visible surfaces so a wall behind a foreground object cannot paint that object green.
     fun liveCoverage(frame: Frame, recording: Boolean) {
-        if (mode != 5) return
-        if (!recording || frame.camera.trackingState != TrackingState.TRACKING) {
-            guidance = if (!recording) "Record to see scan coverage" else "Tracking paused · move slowly"
-            if (overlay.isNotEmpty()) overlay = ByteArray(0)
+        val selected = mode
+        if (selected != 0 && selected != 5) return
+        if (!hasEvidence || frame.camera.trackingState != TrackingState.TRACKING) {
+            guidance = when {
+                frame.camera.trackingState != TrackingState.TRACKING -> "Tracking paused · move slowly"
+                recording -> "Recording · waiting for saved depth"
+                else -> "Start recording to see saved surfaces"
+            }
+            overlay = null
             postInvalidate()
             return
         }
-        if (frame.timestamp-lastCoverage in 0 until 150_000_000L) return
+        if (frame.timestamp-lastCoverage in 0 until 65_000_000L) return
         lastCoverage = frame.timestamp
         val uv = FloatArray(displayGrid.size)
         frame.transformCoordinates2d(Coordinates2d.VIEW_NORMALIZED, displayGrid, Coordinates2d.TEXTURE_NORMALIZED, uv)
-        val marks = ByteArray(columns*rows)
+        val marks = IntArray(columns*rows)
+        val depths = IntArray(marks.size)
         try {
             frame.acquireDepthImage16Bits().use { img ->
                 val k = frame.camera.textureIntrinsics
@@ -92,13 +120,16 @@ class ScanPreview(context: Context) : View(context) {
                         val mm = buffer.getShort(buffer.position()+v*plane.rowStride+u*plane.pixelStride).toInt() and 65535
                         if (mm !in 200..5000) continue
                         project.world(u.toFloat(),v.toFloat(),mm*.001f,p)
-                        marks[i] = if (coverage.supported(p[0],p[1],p[2])) 2 else 1
+                        depths[i] = mm
+                        marks[i] = coverage.evidence(p[0],p[1],p[2])
                     }
                 }
             }
-            guidance = "Green: covered · Amber: scan again · Gray: no depth"
-        } catch (_: NotYetAvailableException) { guidance = "Waiting for depth · move sideways slowly" }
-        overlay = marks
+            val colors = coverageTiles(marks,depths,columns,rows,selected == 5)
+            overlay = Bitmap.createBitmap(colors,columns-1,rows-1,Bitmap.Config.ARGB_8888)
+            guidance = if (selected == 5) "Green covered · Blue saved · Amber needs frames"
+                       else "Green covered · Blue saved, revisit from the side"
+        } catch (_: NotYetAvailableException) { overlay = null; guidance = "Waiting for depth · move sideways slowly" }
         postInvalidate()
     }
     @Synchronized fun consume(c: Capture) {
@@ -126,31 +157,31 @@ class ScanPreview(context: Context) : View(context) {
             val fx=k.getDouble("fx").toFloat()*sx; val fy=k.getDouble("fy").toFloat()*sy
             val cx=k.getDouble("cx").toFloat()*sx; val cy=k.getDouble("cy").toFloat()*sy
             val t=f.getJSONArray("pose_arcore_column_major")
+            val project = DepthProjector(FloatArray(16) { t.getDouble(it).toFloat() },fx,fy,cx,cy)
+            val world = FloatArray(3)
+            fun cell(value: Float) = floor(value/.03f).toLong() and 0x1fffffL
             for(v in 0 until h step 3) for(u in 0 until w step 3) {
                 val i=v*w+u; val z=(raw.get(i).toInt() and 65535)/1000f
                 if(z !in .2f..5f || (c.confidence[i].toInt() and 255)<128) continue
-                val p=floatArrayOf((u-cx)*z/fx,-(v-cy)*z/fy,-z)
-                val world=FloatArray(3) { row -> (t.getDouble(row)*p[0]+t.getDouble(row+4)*p[1]+t.getDouble(row+8)*p[2]+t.getDouble(row+12)).toFloat() }
-                val key=world.joinToString(",") { floor(it/.03f).toInt().toString() }
-                if(voxels.size<30000 || voxels.containsKey(key)) voxels[key]=world
+                project.world(u.toFloat(),v.toFloat(),z,world)
+                val key = (cell(world[0]) shl 42) or (cell(world[1]) shl 21) or cell(world[2])
+                if(voxels.size<30000 && !voxels.containsKey(key)) {
+                    voxels[key]=world.copyOf()
+                    dirtyCloud=true
+                }
             }
-            points=voxels.values.toList()
-            if(points.isNotEmpty()) for(axis in 0..2) center[axis]=(points.minOf { it[axis] }+points.maxOf { it[axis] })/2
+            pointCount=voxels.size
         }
         postInvalidate()
     }
     @Synchronized override fun onDraw(canvas: Canvas) {
         super.onDraw(canvas)
-        if(mode==0) return
-        if(mode==5) {
-            val marks = overlay
-            val scale = resources.displayMetrics.density
-            for (i in marks.indices) {
-                paint.color = when (marks[i].toInt()) { 2 -> Color.rgb(63,225,129); 1 -> Color.rgb(255,176,48); else -> Color.LTGRAY }
-                paint.style = if (marks[i].toInt()==2) Paint.Style.FILL else Paint.Style.STROKE
-                paint.strokeWidth = 2*scale
-                canvas.drawCircle(displayGrid[2*i]*width,displayGrid[2*i+1]*height,4*scale,paint)
+        if(mode==0 || mode==5) {
+            overlay?.let {
+                imageRect.set(0,0,width,height)
+                canvas.drawBitmap(it,null,imageRect,null)
             }
+            val scale = resources.displayMetrics.density
             paint.style = Paint.Style.FILL
             paint.textSize = 13*scale
             val label = guidance
@@ -158,26 +189,16 @@ class ScanPreview(context: Context) : View(context) {
             paint.color = Color.WHITE; canvas.drawText(label,6*scale,19*scale,paint)
             return
         }
-        canvas.drawColor(Color.rgb(15,25,35))
+        if(mode != 4) canvas.drawColor(Color.rgb(15,25,35))
         if(mode in 1..3) {
             image?.let {
                 // Calibration orientation: intentionally no display-rotation resampling.
                 imageRect.set(0,0,width,height)
                 canvas.drawBitmap(it,null,imageRect,paint)
             }
-        } else {
-            if(points.isEmpty()) return
-            paint.color=Color.CYAN
-            for(p in points) {
-                val x=p[0]-center[0]; val y=p[1]-center[1]; val z=p[2]-center[2]
-                val xx=cos(yaw)*x+sin(yaw)*z
-                val zz=-sin(yaw)*x+cos(yaw)*z
-                val yy=cos(pitch)*y-sin(pitch)*zz
-                canvas.drawPoint(width/2+xx*zoom,height/2-yy*zoom,paint)
-            }
         }
         paint.color=Color.WHITE; paint.textSize=30f
-        canvas.drawText(if(mode==4) "${points.size} preview points · drag to orbit" else "Sensor orientation · depth 0–5 m",15f,40f,paint)
+        canvas.drawText(if(mode==4) "$pointCount preview points · drag to orbit" else "Sensor orientation · depth 0–5 m",15f,40f,paint)
     }
     override fun onTouchEvent(event: MotionEvent): Boolean {
         if(mode!=4) return false

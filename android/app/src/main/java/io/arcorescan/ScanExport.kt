@@ -44,15 +44,42 @@ internal class ScanExport(private val activity: Activity, private val status: (S
             try { resolver.releasePersistableUriPermission(old, GRANTS) } catch (_: SecurityException) { }
         }
     }
-    fun selectScan() {
+    fun selectScan(share: Boolean = false) {
         val directories = scans.listFiles()?.filter { it.isDirectory && File(it, "metadata.json").isFile }
             ?.sortedByDescending { it.lastModified() }.orEmpty()
         if (directories.isEmpty()) { status("No scans stored"); return }
-        AlertDialog.Builder(activity).setTitle("Export stored scan").setItems(directories.map { it.name }.toTypedArray()) { _, i ->
+        AlertDialog.Builder(activity).setTitle(if (share) "Send stored scan" else "Export stored scan").setItems(directories.map { it.name }.toTypedArray()) { _, i ->
             val directory = directories[i]
+            if (share) { shareScan(directory); return@setItems }
             val folder = tree
             if (folder == null) pickFile(directory) else askName(directory, folder)
         }.show()
+    }
+    private fun shareScan(directory: File) {
+        if (busy) return
+        busy=true
+        status("Preparing ${directory.name}.zip for sharing…")
+        Thread({
+            try {
+                val file=OutgoingFiles.create(activity,directory.name+".zip")
+                try {
+                    val sent=ScanArchive.write(directory,file.outputStream())
+                    require(ScanArchive.fingerprint(file.inputStream())==sent) { "ZIP verification failed" }
+                    prefs.edit().putString("receipt","Verified ${file.name}\n${sent.description()}").apply()
+                } catch(e: Exception) { file.delete(); throw e }
+                activity.runOnUiThread {
+                    if (!activity.isDestroyed) try {
+                        val uri=OutgoingFiles.uri(activity,file)
+                        val intent=Intent(Intent.ACTION_SEND).setType("application/zip")
+                            .putExtra(Intent.EXTRA_STREAM,uri).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                            .apply { clipData=android.content.ClipData.newRawUri(file.name,uri) }
+                        activity.startActivity(Intent.createChooser(intent,"Send scan to…"))
+                        status("Verified ${file.name} · choose a receiving app")
+                    } catch(e: Exception) { status("Cannot open Share menu: ${e.message}") }
+                }
+            } catch(e: Exception) { status("Could not share scan: ${e.message}") }
+            finally { busy=false }
+        },"share-scan").start()
     }
     private fun pickFile(directory: File) {
         selected = directory

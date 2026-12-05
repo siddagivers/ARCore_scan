@@ -124,20 +124,20 @@ class Scan:
             self.load(f)
         return self.warnings
 
+    def load_plane(self, f, key):
+        if self.partial and f[key] is None:
+            return None
+        w, h = f['depth_size']
+        if not (0 < w <= 8192 and 0 < h <= 8192):
+            raise ValueError("Invalid depth dimensions")
+        dtype = 'u1' if key == 'confidence' else '<u2'
+        path = safe_path(self.root, f[key])
+        if path.stat().st_size != w*h*np.dtype(dtype).itemsize:
+            raise ValueError(f"Wrong payload size: {key}")
+        return np.fromfile(path, dtype=dtype).reshape(h, w)
+
     def load(self, f):
-        arrays = []
-        for key, dtype in (("raw", '<u2'), ("dense", '<u2'), ("confidence", 'u1')):
-            if self.partial and f[key] is None:
-                arrays.append(None)
-                continue
-            w, h = f['depth_size']
-            if not (0 < w <= 8192 and 0 < h <= 8192):
-                raise ValueError("Invalid depth dimensions")
-            path = safe_path(self.root, f[key])
-            expected = w*h*np.dtype(dtype).itemsize
-            if path.stat().st_size != expected:
-                raise ValueError(f"Wrong payload size: {key}")
-            arrays.append(np.fromfile(path, dtype=dtype).reshape(h,w))
+        arrays = [self.load_plane(f, key) for key in ('raw', 'dense', 'confidence')]
         rw, rh = f['rgb_size']
         # Original planar YUV420 is retained; JPEG is a convenience derivative.
         yuv = safe_path(self.root, f['yuv'])
