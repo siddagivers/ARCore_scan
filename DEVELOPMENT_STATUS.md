@@ -12,6 +12,13 @@ and tracking loss. Desktop 0.1.1 imports both scan versions. Automated regressio
 coverage includes depth warm-up, independently arriving streams and distinct
 timestamps. A device retest of 0.1.1 is pending.
 
+A synthetic v2 ZIP containing an RGB-only frame, two dense frames and a raw
+frame with confidence was imported on Windows. The desktop produced a
+19,320-triangle mesh with median world Z of −2.0 m for the two-metre test
+plane and exported it to PLY, STL, OBJ and GLB. An offscreen GUI check also
+confirmed that a missing depth image is labeled and a subsequent dense frame
+is displayed.
+
 ## Implemented
 
 - Kotlin ARCore session lifecycle, Depth capability check, live OES camera preview,
@@ -48,10 +55,19 @@ timestamps. A device retest of 0.1.1 is pending.
   and all exports.
 - PySide6 offscreen GUI smoke passes, including image/frame loading and 3D rendering.
 - Source desktop self-test passes (TSDF, PLY/STL/OBJ/GLB, Qt window rendering).
-- Frozen Windows x64 package built and its executable --self-test passes,
+- The prior 0.1.0 frozen Windows x64 package passed its local executable self-test,
   exercising TSDF, all mesh export formats, schema loading and Qt rendering.
 - Open3D 0.20.0 was tested and reproduced upstream empty-TSDF regression #7592;
   it was replaced with 0.19.0. Python 3.13 is deliberately not supported.
+
+## GitHub verification of 0.1.1
+
+The [verification run for 1514651](https://github.com/siddagivers/ARCore_scan/actions/runs/47493592464)
+passed the Android debug build, JVM tests and lint. Windows and Ubuntu 22.04
+passed the desktop tests and frozen executable self-tests and packaged the
+desktop downloads. The [private release](https://github.com/siddagivers/ARCore_scan/releases/tag/v0.1.1)
+uses the locally built Android APK so installations from the previous release
+can update in place.
 
 ## GitHub verification of 0.1.0
 
