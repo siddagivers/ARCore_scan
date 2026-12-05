@@ -30,6 +30,11 @@ vertex color. The sparse point-cloud mode and camera path overlay are available
 separately. The 19 desktop tests include filled triangle interiors, occlusion,
 back-side viewing and switching between a mesh and a point cloud. A dense mesh
 from the recovered phone scan was exported to GLB, reopened and rendered locally.
+The [desktop 0.1.2 verification run](https://github.com/siddagivers/ARCore_scan/actions/runs/47504395354)
+passed the desktop tests and frozen application self-tests on Windows and Ubuntu
+22.04. Each frozen executable displayed a synthetic mesh and a point cloud
+offscreen. The [desktop release](https://github.com/siddagivers/ARCore_scan/releases/tag/v0.1.2)
+provides the platform downloads.
 
 A synthetic v2 ZIP containing an RGB-only frame, two dense frames and a raw
 frame with confidence was imported on Windows. The desktop produced a
