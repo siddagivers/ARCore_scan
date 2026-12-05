@@ -21,6 +21,10 @@ class SurfaceView:
         self.colors = (np.asarray(mesh.vertex_colors, dtype=np.float32) if mesh.has_vertex_colors()
                        else np.full(vertices.shape, 0.75, dtype=np.float32))
         self.bounds = np.array([vertices.min(axis=0), vertices.max(axis=0)])
+        self.uv = self.atlas = None
+        if mesh.has_triangle_uvs() and len(mesh.textures):
+            self.uv = np.asarray(mesh.triangle_uvs, dtype=np.float32).reshape(-1,3,2)
+            self.atlas = np.asarray(mesh.textures[0])
         self.scene = o3d.t.geometry.RaycastingScene()
         self.scene.add_triangles(o3d.core.Tensor(vertices), o3d.core.Tensor(self.triangles))
 
@@ -39,11 +43,25 @@ class SurfaceView:
         hits = self.scene.cast_rays(o3d.core.Tensor.from_numpy(rays))
         valid = np.isfinite(hits['t_hit'].numpy())
         image = np.full((height, width, 3), BACKGROUND, dtype=np.uint8)
-        faces = self.triangles[hits['primitive_ids'].numpy()[valid]]
+        ids = hits['primitive_ids'].numpy()[valid]
+        faces = self.triangles[ids]
         uv = hits['primitive_uvs'].numpy()[valid]
         colors = self.colors[faces]
         rgb = (colors[:, 0] + uv[:, :1] * (colors[:, 1] - colors[:, 0])
                + uv[:, 1:] * (colors[:, 2] - colors[:, 0]))
+        if self.atlas is not None:
+            photo = self.uv[ids,0,0] >= 0
+            corners = self.uv[ids[photo]]
+            bary = uv[photo]
+            coords = corners[:,0] + bary[:,:1]*(corners[:,1]-corners[:,0]) + bary[:,1:]*(corners[:,2]-corners[:,0])
+            h,w = self.atlas.shape[:2]
+            x = np.clip(coords[:,0]*w-.5,0,w-1)
+            y = np.clip((1-coords[:,1])*h-.5,0,h-1)
+            x0,y0 = x.astype(int),y.astype(int)
+            x1,y1 = np.minimum(x0+1,w-1),np.minimum(y0+1,h-1)
+            a,b = (x-x0)[:,None],(y-y0)[:,None]
+            rgb[photo] = ((1-b)*((1-a)*self.atlas[y0,x0]+a*self.atlas[y0,x1]) +
+                          b*((1-a)*self.atlas[y1,x0]+a*self.atlas[y1,x1])) / 255.
         normals = hits['primitive_normals'].numpy()[valid]
         light = 0.8 * back + 0.48 * up - 0.36 * right
         shade = 0.73 + 0.27 * np.abs(normals @ light)

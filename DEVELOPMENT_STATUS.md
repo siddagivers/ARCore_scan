@@ -1,5 +1,21 @@
 # Development status
 
+## Windows and Android 0.1.3
+
+The Windows app bakes camera photos into a UV atlas, checks reprojections
+against recorded depth and mesh visibility, previews the textured mesh and
+exports it as GLB or OBJ with materials. The remaining triangles keep their
+fused colors. The 20 desktop tests include texture orientation, occlusion,
+rendering and textured GLB/OBJ export. A real recovered scan was reprocessed
+locally and its textured GLB reopened with its image material and geometry.
+
+The Android recorder adds a screen-aligned live coverage overlay using the
+current pose and depth, with evidence accumulated from committed captures.
+The debug APK built, 11 JVM tests passed and Android lint found no issues.
+The signing certificate matches 0.1.2. On-phone visual alignment, room
+coverage and performance still need a physical test of 0.1.3.
+The release branch publishes Windows and Android only.
+
 Updated 2026-12-05. A user tested 0.1.0 on a phone and reported zero saved
 frames after 61 missing attempts while tracking, with an empty write queue.
 The old counter combined unavailable images and timestamp rejections, so the
@@ -111,7 +127,7 @@ can update in place.
 - Android direct SMB client, Keystore credential UI, resumable/checksummed transfer.
   Current Android export can use any installed SAF NAS provider; no network needed
   for capture or reconstruction.
-- Multi-scan alignment, global pose refinement, loop closure, textured mesh baking,
+- Multi-scan alignment, global pose refinement, loop closure, texture seam optimization,
   advanced reconstruction, motion keyframes, IMU, checksum manifests.
 - Rich scan library (rename/delete/thumbnails), configurable storage root,
   performance telemetry, progress for import/export, signed release packages.

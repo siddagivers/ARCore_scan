@@ -1,6 +1,7 @@
 # ARCore_scan
 
-Use the 0.1.2 desktop app for scans from Android 0.1.1 or 0.1.2. The desktop
+This release branch contains Windows and Android 0.1.3. Windows can import
+recordings from Android 0.1.1, 0.1.2 and 0.1.3. The desktop
 also reads 0.1.0 scans. On the phone, **Saved** counts committed RGB/pose frames.
 **Raw** and **Dense** count frames containing each depth image. If they stay at
 zero, aim at a well-lit textured object about a metre away and move sideways
@@ -22,8 +23,13 @@ verification and remaining features.
 1. Install the debug APK on an ARCore Depth-capable Android phone (Android 8+).
    Google Play Services for AR must already be installed for offline use.
 2. Grant camera access, choose capture rate, tap **Start**, and move slowly across
-   a textured scene. Camera, raw/dense depth, confidence and bounded 3D preview
-   views are available. Preview depth is shown in sensor orientation.
+   a textured scene. The **Scan coverage** view overlays markers on the camera
+   image. Green marks a visible 12 cm patch seen from two saved camera positions
+   at least 10 cm apart with confident raw-depth evidence. Amber marks a
+   visible surface that needs another pass. Gray marks missing or out-of-range
+   depth. Move sideways and revisit amber patches. This estimates local depth
+   coverage within 0.2–5 m; it cannot measure unobserved parts of a room or
+   guarantee photo sharpness. The live map retains up to 60,000 patches per scan.
 3. Use **Pause** to pause/resume, then **Stop** and wait for saving.
 4. Tap **Export**, select a stored scan and save its ZIP. Keep the recorder
    open until **Verified** appears before copying the file to another device.
@@ -33,8 +39,12 @@ verification and remaining features.
    surface mesh (TSDF)** are selected by default when dense data is present.
    Drag to orbit, use the wheel to zoom, or select **Fit view**. **Show camera
    path** overlays the recorded trajectory. Clear the mesh checkbox for a point
-   cloud. Export a colored mesh as GLB or PLY, or use STL or OBJ. Point clouds
-   export as PLY. All mesh triangles participate in the preview and export.
+   cloud. **Use camera photos for texture** selects up to 48 camera views and
+   projects the recorded RGB photos onto visible, depth-consistent triangles.
+   Unmatched triangles retain their fused vertex colors. The preview reports
+   the mapped triangle percentage. GLB embeds the photo atlas. For OBJ, keep
+   the OBJ, MTL and PNG together. PLY stores vertex colors and STL stores the
+   surface geometry. Point clouds export as PLY.
 
 Scans remain in app-specific external storage under
 `Android/data/io.arcorescan/files/scans/`. Uninstalling the app can remove them:

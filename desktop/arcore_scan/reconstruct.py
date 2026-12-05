@@ -14,6 +14,7 @@ class Settings:
     step: int = 2
     outliers: bool = False
     refine: bool = False
+    photo_textures: bool = False
     def validate(self):
         if self.source not in ('raw','dense') or not 0 <= self.confidence <= 255 or not 0 < self.minimum < self.maximum or not 0 < self.voxel < self.truncation or self.step < 1:
             raise ValueError('Invalid reconstruction parameters')
@@ -25,6 +26,8 @@ def reconstruct(scan, settings, mesh=False, progress=lambda value: None, cancell
     cloud = o3d.geometry.PointCloud()
     volume = o3d.pipelines.integration.ScalableTSDFVolume(voxel_length=settings.voxel, sdf_trunc=settings.truncation, color_type=o3d.pipelines.integration.TSDFVolumeColorType.RGB8, depth_sampling_stride=1)
     integrated = set()
+    photo_views = []
+    bake = mesh and settings.photo_textures
     previous_cloud = None
     for i, f in enumerate(scan.frames):
         if cancelled():
@@ -58,6 +61,8 @@ def reconstruct(scan, settings, mesh=False, progress=lambda value: None, cancell
         if settings.refine:
             previous_cloud = part.voxel_down_sample(settings.voxel)
         if mesh:
+            if bake:
+                photo_views.append((f, correction @ camera_to_world(f)))
             aligned, valid = aligned_rgb(f, rgb)
             filtered = depth.copy()
             filtered[(quality < threshold) | ~valid | (depth < settings.minimum*1000) | (depth > settings.maximum*1000)] = 0
@@ -72,8 +77,7 @@ def reconstruct(scan, settings, mesh=False, progress=lambda value: None, cancell
             # Bound intermediate memory while retaining original measurements on disk.
             if len(cloud.points) > 2_000_000:
                 cloud = cloud.voxel_down_sample(settings.voxel)
-        progress(round(100*(i+1)/len(scan.frames)))
-    progress(100)
+        progress(round((77 if bake else 99)*(i+1)/len(scan.frames)))
     if not integrated:
         if settings.source == 'raw' and settings.confidence and any(f['raw'] for f in scan.frames):
             raise ValueError('Raw depth is missing confidence. Set raw confidence to 0 or use dense depth.')
@@ -83,12 +87,17 @@ def reconstruct(scan, settings, mesh=False, progress=lambda value: None, cancell
         if not len(result.triangles):
             raise ValueError('No surface reconstructed; try dense depth or a larger voxel size')
         result.compute_vertex_normals()
+        if bake:
+            from .photo_texture import bake_photos
+            bake_photos(result, scan, photo_views, settings, progress, cancelled)
+        progress(100)
         return result
     if not len(cloud.points):
         raise ValueError('No valid depth samples within the current distance and confidence settings.')
     cloud = cloud.voxel_down_sample(settings.voxel)
     if settings.outliers and len(cloud.points) > 20:
         cloud, _ = cloud.remove_statistical_outlier(nb_neighbors=20, std_ratio=2.)
+    progress(100)
     return cloud
 
 def refine_alignment(source, target, voxel):
@@ -122,6 +131,10 @@ def export(result, destination):
         if suffix != '.ply':
             raise ValueError('Point clouds export as PLY; reconstruct a mesh for STL, OBJ or GLB')
         ok = o3d.io.write_point_cloud(str(path), result)
+    elif suffix in ('.glb','.obj') and result.has_triangle_uvs() and len(result.textures):
+        from .photo_texture import export_photos
+        export_photos(result, path)
+        ok = path.is_file()
     elif suffix == '.glb':
         import trimesh
         colors = (np.asarray(result.vertex_colors)*255).astype(np.uint8) if result.has_vertex_colors() else None

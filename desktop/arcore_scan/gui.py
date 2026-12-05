@@ -126,6 +126,8 @@ class Window(QtWidgets.QMainWindow):
         self.refine=QtWidgets.QCheckBox('Refine poses with local ICP'); form.addRow(self.refine)
         self.refine.setToolTip('Experimental local correction. Trajectory shows original recorded ARCore poses. No loop closure.')
         self.mesh=QtWidgets.QCheckBox('Build surface mesh (TSDF)'); self.mesh.setChecked(True); form.addRow(self.mesh)
+        self.photos=QtWidgets.QCheckBox('Use camera photos for texture'); self.photos.setChecked(True); form.addRow(self.photos)
+        self.mesh.toggled.connect(self.photos.setEnabled)
         self.build=QtWidgets.QPushButton('Reconstruct'); form.addRow(self.build); self.build.clicked.connect(self.start)
         self.cancel=QtWidgets.QPushButton('Cancel'); form.addRow(self.cancel); self.cancel.clicked.connect(self.stop)
         self.save=QtWidgets.QPushButton('Export PLY / STL / OBJ / GLB'); form.addRow(self.save); self.save.clicked.connect(self.save_result)
@@ -189,7 +191,7 @@ class Window(QtWidgets.QMainWindow):
         except Exception as exc: self.error(str(exc))
     def start(self):
         if self.scan is None: self.error('Import a scan first'); return
-        settings=Settings(source=self.source.currentText(),confidence=self.conf.value(),minimum=self.minimum.value(),maximum=self.maximum.value(),voxel=self.voxel.value(),truncation=self.trunc.value(),outliers=self.outliers.isChecked(),refine=self.refine.isChecked())
+        settings=Settings(source=self.source.currentText(),confidence=self.conf.value(),minimum=self.minimum.value(),maximum=self.maximum.value(),voxel=self.voxel.value(),truncation=self.trunc.value(),outliers=self.outliers.isChecked(),refine=self.refine.isChecked(),photo_textures=self.photos.isChecked())
         self.worker=Worker(self.scan,settings,self.mesh.isChecked()); self.bar.setValue(0)
         self.worker.progress.connect(self.bar.setValue); self.worker.done.connect(self.completed); self.worker.failed.connect(self.error); self.worker.finished.connect(self.finished)
         for b in (self.open,self.archive,self.build,self.save): b.setEnabled(False)
@@ -198,6 +200,9 @@ class Window(QtWidgets.QMainWindow):
         self.result=result; self.view.set_result(result,self.scan)
         if hasattr(result, 'triangles'):
             self.log.appendPlainText(f'Surface model · {len(result.triangles):,} triangles')
+            if result.has_triangle_uvs() and len(result.textures):
+                mapped = np.asarray(result.triangle_uvs).reshape(-1,3,2)[:,0,0] >= 0
+                self.log.appendPlainText(f'Camera photos on {mapped.mean():.0%} of triangles. GLB embeds the photo atlas.')
         else:
             self.log.appendPlainText(f'Point cloud · {len(result.points):,} points')
     def finished(self):

@@ -73,7 +73,7 @@ class MainActivity : Activity(), GLSurfaceView.Renderer {
         button("Export") { selectExport() }
         layout.addView(controls)
         val options = LinearLayout(this)
-        val views=Spinner(this).apply { adapter=ArrayAdapter(this@MainActivity,android.R.layout.simple_spinner_dropdown_item,arrayOf("Camera","Raw depth","Dense depth","Raw confidence","3D preview")) }
+        val views=Spinner(this).apply { adapter=ArrayAdapter(this@MainActivity,android.R.layout.simple_spinner_dropdown_item,arrayOf("Camera","Raw depth","Dense depth","Raw confidence","3D preview","Scan coverage")); setSelection(5) }
         views.onItemSelectedListener=object : AdapterView.OnItemSelectedListener {
             override fun onItemSelected(parent: AdapterView<*>?, view: android.view.View?, position: Int, id: Long) { preview.mode=position; preview.invalidate() }
             override fun onNothingSelected(parent: AdapterView<*>?) {}
@@ -207,6 +207,7 @@ class MainActivity : Activity(), GLSurfaceView.Renderer {
                 lastTimestamp = frame.timestamp
                 if (frame.camera.trackingState == TrackingState.TRACKING) capture(frame, output, rotation) else untracked++
             }
+            preview.liveCoverage(frame, output != null && !paused && output.failure == null)
             if (frame.timestamp-lastInfo > 500_000_000L) {
                 lastInfo=frame.timestamp
                 if (output != null && output.failure == null) {
