@@ -1,6 +1,6 @@
 # ARCore_scan
 
-Use the 0.1.1 desktop app for scans from the 0.1.1 Android recorder. The desktop
+Use the 0.1.1 desktop app for scans from Android 0.1.1 or 0.1.2. The desktop
 also reads 0.1.0 scans. On the phone, **Saved** counts committed RGB/pose frames.
 **Raw** and **Dense** count frames containing each depth image. If they stay at
 zero, aim at a well-lit textured object about a metre away and move sideways
@@ -11,8 +11,9 @@ PySide6/Open3D reconstruction application for Windows and Linux. CPU processing
 works without CUDA, external sensors or a cloud service.
 
 **MVP: compiled Android debug APK; Windows/Linux synthetic reconstruction and
-frozen-package self-tests pass. Phone capture, real-room reconstruction, NAS
-hardware and manual Debian 13 GUI checks still require acceptance testing.**
+frozen-package self-tests pass. A recovered phone scan was imported and
+reconstructed on Windows. Physical scale, color alignment, NAS hardware and
+manual Debian 13 GUI checks still require acceptance testing.**
 See [DEVELOPMENT_STATUS.md](DEVELOPMENT_STATUS.md) for precise
 verification and remaining features.
 
@@ -24,8 +25,8 @@ verification and remaining features.
    a textured scene. Camera, raw/dense depth, confidence and bounded 3D preview
    views are available. Preview depth is shown in sensor orientation.
 3. Use **Pause** to pause/resume, then **Stop** and wait for saving.
-4. Tap **Export**, select a stored scan and save its ZIP through Android's file
-   picker. USB storage and installed NAS document providers are supported.
+4. Tap **Export**, select a stored scan and save its ZIP. Keep the recorder
+   open until **Verified** appears before copying the file to another device.
 5. On the PC, launch `arcore-scan`, import the directory or ZIP, inspect frame
    images and trajectory, select raw/dense depth and reconstruction parameters.
 6. Reconstruct a point cloud or enable **Build TSDF mesh**. Export PLY for points;
@@ -39,6 +40,30 @@ export scans before uninstalling. A four-frame queue drops captures if disk
 storage cannot keep up. A missing depth image is recorded as unavailable. Each
 saved frame contains a tracked pose and a camera image. Reconstruction uses the
 frames that contain the selected depth source.
+
+## Android settings and ZIP verification
+
+Open **Settings** between recordings. **Rear camera and resolution** lists the
+camera ID, recorded RGB resolution, preview resolution and camera rate reported
+by ARCore. **Automatic** uses the device default. The recorder checks Depth
+support when applying a profile. Depth resolution is supplied by ARCore and
+appears in each frame's metadata. **Saved frames per second** sets the recording
+rate to 3, 5 or 10, subject to tracking, image availability and storage speed.
+
+**Scan name prefix** changes the local directory and suggested ZIP name, for
+example `Kitchen_20261205_085519_826.zip`. **ZIP destination** defaults to the
+system file picker. Choose a default folder to reuse it, including a writable
+folder exposed by an installed NAS provider. Each export still offers a filename
+and **Save elsewhere**. Local originals stay in the app's scans directory.
+
+After closing the ZIP, the recorder reopens the destination and checks every
+byte against the size and SHA-256 calculated during the write. **Settings →
+Last export details** shows the result and selectable checksum. If a copy on
+Windows fails to open, compare the SHA-256 shown there with
+`Get-FileHash -LiteralPath 'C:\Users\you\Downloads\scan.zip'`. A mismatch
+after a verified export identifies a changed or incomplete copy. If the phone
+reports an incomplete or unverifiable ZIP, export the stored scan again to a
+local folder and wait for verification.
 
 ## Desktop setup
 

@@ -8,17 +8,15 @@ import android.media.Image
 import android.opengl.GLSurfaceView
 import android.opengl.GLES20
 import android.os.Bundle
-import android.view.Surface
+import android.os.Build
+import android.view.WindowInsets
 import android.view.WindowManager
 import android.widget.*
 import com.google.ar.core.*
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
-import java.text.SimpleDateFormat
 import java.util.*
-import java.util.zip.ZipEntry
-import java.util.zip.ZipOutputStream
 import javax.microedition.khronos.egl.EGLConfig
 import javax.microedition.khronos.opengles.GL10
 
@@ -31,7 +29,10 @@ class MainActivity : Activity(), GLSurfaceView.Renderer {
     @Volatile private var writer: ScanWriter? = null
     @Volatile private var paused = false
     @Volatile private var fps = 5
-    @Volatile private var exporting = false
+    private lateinit var exports: ScanExport
+    private val prefs by lazy { getSharedPreferences("recorder", MODE_PRIVATE) }
+    private var defaultCamera: CameraConfig? = null
+    private var cameraProfiles = emptyList<CameraConfig>()
     @Volatile private var saving = false
     @Volatile private var starting = false
     @Volatile private var destroyed = false
@@ -45,18 +46,25 @@ class MainActivity : Activity(), GLSurfaceView.Renderer {
     private val waits = mutableMapOf<String, Int>()
     private var textureBound = false
     private var untracked = 0
-    private var exportDirectory: File? = null
     private fun status(text: String) { runOnUiThread { info.text = text } }
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        exports = ScanExport(this, ::status)
+        exports.restore(savedInstanceState)
+        fps = prefs.getInt("fps", 5)
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         val layout = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        if (Build.VERSION.SDK_INT >= 35) layout.setOnApplyWindowInsetsListener { view, insets ->
+            val bars = insets.getInsets(WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout())
+            view.setPadding(bars.left, bars.top, bars.right, bars.bottom)
+            insets
+        }
         surface = GLSurfaceView(this).apply { setEGLContextClientVersion(2); preserveEGLContextOnPause = true; setRenderer(this@MainActivity) }
         val viewport=FrameLayout(this)
         preview=ScanPreview(this)
         viewport.addView(surface); viewport.addView(preview)
         layout.addView(viewport, LinearLayout.LayoutParams(-1, 0, 1f))
-        info = TextView(this).apply { text = getString(R.string.app_intro) }; layout.addView(info)
+        info = TextView(this).apply { text = getString(R.string.app_intro); maxLines = 5 }; layout.addView(info)
         val controls = LinearLayout(this)
         fun button(label: String, action: () -> Unit) { controls.addView(Button(this).apply { text = label; setOnClickListener { action() } }, LinearLayout.LayoutParams(0,-2,1f)) }
         button("Start") { startScan() }
@@ -64,18 +72,16 @@ class MainActivity : Activity(), GLSurfaceView.Renderer {
         button("Stop") { stopScan() }
         button("Export") { selectExport() }
         layout.addView(controls)
-        val presets = Spinner(this).apply { adapter = ArrayAdapter(this@MainActivity, android.R.layout.simple_spinner_dropdown_item, arrayOf("Room · 5 FPS", "Object · 10 FPS", "Large · 3 FPS")) }
-        presets.onItemSelectedListener = object : android.widget.AdapterView.OnItemSelectedListener {
-            override fun onItemSelected(parent: android.widget.AdapterView<*>?, view: android.view.View?, position: Int, id: Long) { fps = intArrayOf(5,10,3)[position] }
-            override fun onNothingSelected(parent: android.widget.AdapterView<*>?) {}
-        }
-        layout.addView(presets); setContentView(layout)
+        val options = LinearLayout(this)
         val views=Spinner(this).apply { adapter=ArrayAdapter(this@MainActivity,android.R.layout.simple_spinner_dropdown_item,arrayOf("Camera","Raw depth","Dense depth","Raw confidence","3D preview")) }
         views.onItemSelectedListener=object : AdapterView.OnItemSelectedListener {
             override fun onItemSelected(parent: AdapterView<*>?, view: android.view.View?, position: Int, id: Long) { preview.mode=position; preview.invalidate() }
             override fun onNothingSelected(parent: AdapterView<*>?) {}
         }
-        layout.addView(views)
+        options.addView(views, LinearLayout.LayoutParams(0,-2,1f))
+        options.addView(Button(this).apply { setText(R.string.settings); setOnClickListener { settings() } })
+        layout.addView(options)
+        setContentView(layout)
     }
     override fun onResume() {
         super.onResume()
@@ -87,12 +93,87 @@ class MainActivity : Activity(), GLSurfaceView.Renderer {
             if (session == null) {
                 if (ArCoreApk.getInstance().requestInstall(this,!installRequested) == ArCoreApk.InstallStatus.INSTALL_REQUESTED) { installRequested = true; return }
                 val newSession = Session(this)
-                if (!newSession.isDepthModeSupported(Config.DepthMode.AUTOMATIC)) { newSession.close(); status("This device does not support ARCore Depth"); return }
-                val config = Config(newSession).apply { depthMode = Config.DepthMode.AUTOMATIC; focusMode = Config.FocusMode.AUTO }
-                newSession.configure(config); session = newSession
+                try {
+                    defaultCamera = newSession.cameraConfig
+                    cameraProfiles = newSession.getSupportedCameraConfigs(CameraConfigFilter(newSession)
+                        .setFacingDirection(CameraConfig.FacingDirection.BACK)).distinctBy { it.profileKey() }
+                    val key = prefs.getString("profile", "").orEmpty()
+                    val saved = cameraProfiles.find { it.profileKey() == key }
+                    if (key.isEmpty()) configureDepth(newSession)
+                    else try {
+                        newSession.cameraConfig = requireNotNull(saved)
+                        configureDepth(newSession)
+                    } catch (e: Exception) {
+                        newSession.cameraConfig = requireNotNull(defaultCamera)
+                        configureDepth(newSession)
+                        prefs.edit().remove("profile").apply()
+                        status("Saved camera unavailable. Using the default rear camera.")
+                    }
+                    session = newSession
+                } catch (e: Exception) { newSession.close(); throw e }
             }
-            session?.resume(); surface.onResume()
+            val active = session ?: return
+            try { active.resume() } catch (e: Exception) {
+                if (prefs.getString("profile", "").isNullOrEmpty() || writer != null) throw e
+                active.pause()
+                active.cameraConfig = requireNotNull(defaultCamera)
+                configureDepth(active)
+                active.resume()
+                prefs.edit().remove("profile").apply()
+                status("Saved camera could not start. Using the default rear camera.")
+            }
+            textureBound = false
+            surface.onResume()
         } catch (e: Exception) { status("ARCore unavailable: ${e.message}") }
+    }
+    private fun configureDepth(active: Session) {
+        require(active.isDepthModeSupported(Config.DepthMode.AUTOMATIC)) { "This camera profile does not support ARCore Depth" }
+        active.configure(Config(active).apply { depthMode = Config.DepthMode.AUTOMATIC; focusMode = Config.FocusMode.AUTO })
+    }
+
+    private fun settings() {
+        if (writer != null || starting || saving || exports.busy) { status("Finish recording or exporting before changing settings"); return }
+        val current = RecorderOptions(prefs.getString("profile", "").orEmpty(), fps, prefs.getString("prefix", "Scan") ?: "Scan")
+        showRecorderSettings(cameraProfiles, defaultCamera, current, exports.folderLabel, exports.receipt) { next, destination ->
+            val changed = next.profile != current.profile
+            if (changed && !switchCamera(next.profile)) return@showRecorderSettings false
+            prefs.edit().putString("profile", next.profile).putInt("fps", next.fps).putString("prefix", next.prefix).apply()
+            fps = next.fps
+            status("Settings saved · $fps FPS")
+            exports.setDestination(destination)
+            true
+        }
+    }
+
+    private fun switchCamera(key: String): Boolean {
+        val active = session ?: return false
+        val target = if (key.isEmpty()) defaultCamera else cameraProfiles.find { it.profileKey() == key }
+        if (target == null) { status("This camera profile is unavailable"); return false }
+        surface.onPause()
+        val previous = active.cameraConfig
+        try {
+            active.pause()
+            active.cameraConfig = target
+            configureDepth(active)
+            active.resume()
+            textureBound = false
+            return true
+        } catch (e: Exception) {
+            try {
+                active.pause()
+                active.cameraConfig = previous
+                configureDepth(active)
+                active.resume()
+                textureBound = false
+            } catch (restore: Exception) {
+                session = null; active.close()
+                status("Camera unavailable: ${restore.message}")
+                return false
+            }
+            android.app.AlertDialog.Builder(this).setMessage("Could not use that camera profile: ${e.message}")
+                .setPositiveButton("OK", null).show()
+            return false
+        } finally { if (session != null) surface.onResume() }
     }
     override fun onRequestPermissionsResult(code: Int, permissions: Array<out String>, results: IntArray) {
         super.onRequestPermissionsResult(code,permissions,results)
@@ -189,14 +270,22 @@ class MainActivity : Activity(), GLSurfaceView.Renderer {
         }
     }
     private fun startScan() {
-        if (session==null) { status("ARCore must be ready first"); return }
-        if (writer!=null || exporting || saving || starting) return
+        val active=session
+        if (active==null) { status("ARCore must be ready first"); return }
+        if (writer!=null || exports.busy || saving || starting) return
+        val camera = active.cameraConfig
+        val settings = JSONObject().put("camera_id", camera.cameraId).put("capture_fps", fps)
+            .put("cpu_rgb_size", JSONArray(listOf(camera.imageSize.width, camera.imageSize.height)))
+            .put("preview_size", JSONArray(listOf(camera.textureSize.width, camera.textureSize.height)))
+            .put("camera_fps_range", JSONArray(listOf(camera.fpsRange.lower, camera.fpsRange.upper)))
+            .put("depth_sensor_usage", camera.depthSensorUsage.name).put("stereo_usage", camera.stereoCameraUsage.name)
+        val prefix = prefs.getString("prefix", "Scan") ?: "Scan"
         starting=true
         Thread {
-            val directory=File(getExternalFilesDir(null),"scans/Scan_"+SimpleDateFormat("yyyyMMdd_HHmmss_SSS",Locale.US).format(Date()))
+            val directory=File(File(getExternalFilesDir(null),"scans"), ScanNames.directory(prefix, Date()))
             try {
                 preview.reset()
-                val created=ScanWriter(directory,::status,preview::consume)
+                val created=ScanWriter(directory,settings,::status,preview::consume)
                 pendingWriter=created
                 if(destroyed) { created.finish(); pendingWriter=null; starting=false; return@Thread }
                 surface.queueEvent {
@@ -217,34 +306,16 @@ class MainActivity : Activity(), GLSurfaceView.Renderer {
         }
     }
     private fun selectExport() {
-        if (writer!=null || exporting || saving || starting) { status("Stop recording and wait for saving before export"); return }
-        val scans=File(getExternalFilesDir(null),"scans").listFiles()?.filter { it.isDirectory }?.sortedByDescending { it.name } ?: emptyList()
-        if(scans.isEmpty()) { status("No scans stored"); return }
-        android.app.AlertDialog.Builder(this).setTitle("Export stored scan").setItems(scans.map { it.name }.toTypedArray()) { _,i ->
-            exportDirectory=scans[i]
-            startActivityForResult(Intent(Intent.ACTION_CREATE_DOCUMENT).apply { addCategory(Intent.CATEGORY_OPENABLE); type="application/zip"; putExtra(Intent.EXTRA_TITLE,scans[i].name+".zip") },2)
-        }.show()
+        if (writer != null || exports.busy || saving || starting) { status("Finish recording or exporting first"); return }
+        exports.selectScan()
     }
-    @Deprecated("Legacy activity result used to keep MVP dependencies small")
+    override fun onSaveInstanceState(state: Bundle) {
+        super.onSaveInstanceState(state)
+        exports.saveState(state)
+    }
+    @Deprecated("Storage Access Framework picker result")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
-        super.onActivityResult(requestCode,resultCode,data)
-        val uri=data?.data ?: return; val directory=exportDirectory ?: return
-        if(requestCode!=2 || resultCode!=RESULT_OK) return
-        exporting=true
-        Thread {
-            try {
-                contentResolver.openOutputStream(uri,"w").use { stream ->
-                    requireNotNull(stream)
-                    ZipOutputStream(stream.buffered()).use { zip ->
-                        directory.walkTopDown().filter { it.isFile && !it.name.endsWith(".tmp") }.forEach { file ->
-                            zip.putNextEntry(ZipEntry(file.relativeTo(directory).invariantSeparatorsPath))
-                            file.inputStream().use { it.copyTo(zip,1024*1024) }; zip.closeEntry()
-                        }
-                    }
-                }
-                status("Export complete — original local scan retained")
-            } catch(e: Exception) { status("Export failed: ${e.message}") }
-            finally { exporting=false }
-        }.start()
+        super.onActivityResult(requestCode, resultCode, data)
+        exports.result(requestCode, resultCode, data)
     }
 }

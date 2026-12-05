@@ -1,1 +1,7 @@
-<resources><string name="app_intro">ARCore Scan — offline recorder</string></resources>
+<resources>
+    <string name="app_intro">ARCore Scan — offline recorder</string>
+    <string name="settings">Settings</string>
+    <string name="last_export">Last export details</string>
+    <string name="zip_filename">%1$s.zip</string>
+    <string name="scan_time_suffix">Each scan name ends with its date and time.</string>
+</resources>

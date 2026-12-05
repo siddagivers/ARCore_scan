@@ -10,7 +10,19 @@ individual timestamps, and saves RGB/pose when depth or confidence is unavailabl
 The UI reports committed raw/dense image counts, per-source waits, queue drops
 and tracking loss. Desktop 0.1.1 imports both scan versions. Automated regression
 coverage includes depth warm-up, independently arriving streams and distinct
-timestamps. A device retest of 0.1.1 is pending.
+timestamps. A subsequent user-supplied phone archive contained recorded
+RGB, poses, raw/dense depth and confidence. Its metadata reported a complete
+recording, but the supplied ZIP ended mid-payload and lacked the central
+directory. A locally recovered copy using only CRC-verified, complete frames
+passed desktop validation and dense point-cloud reconstruction. No real scan
+payload is included in the repository.
+
+Android 0.1.2 adds a persistent rear camera/RGB resolution profile, saved frame
+rate, scan prefix and optional default export folder. On export it compares the
+closed destination with the byte count and SHA-256 of the entire outgoing ZIP.
+The last export receipt is accessible in Settings. Desktop 0.1.1 reads the
+same v2 scan format. Physical testing of the new settings and provider
+readback remains pending.
 
 A synthetic v2 ZIP containing an RGB-only frame, two dense frames and a raw
 frame with confidence was imported on Windows. The desktop produced a
@@ -45,10 +57,11 @@ is displayed.
 
 - JDK 17.0.17, Android SDK 35, Gradle 8.13, AGP 8.9.2, Kotlin 2.1.20,
   ARCore 1.57.0: assembleDebug, testDebugUnitTest and lintDebug pass.
-- Five JVM tests pass, covering stride handling and independent acquisition when
-  camera, raw depth, confidence or dense depth is unavailable.
+- Nine JVM tests pass, covering stride handling, independent image acquisition,
+  ZIP integrity, truncated and changed copies, provider close failure and naming.
 - Android lint: no issues found. Debug APK built; no device connected via ADB.
-- The 0.1.1 APK uses the same signing certificate as the 0.1.0 release APK.
+- The 0.1.2 debug APK was verified against the signing certificate used by 0.1.1
+  and 0.1.0.
 - Python 3.12.16 / Open3D 0.19.0: 18 pytest cases pass. Tests cover matrix basis,
   column-major layout, crop mapping, plane projection, validation, archive safety,
   interrupted scans, partial frames, duplicate depth exclusion, cancellation, ICP

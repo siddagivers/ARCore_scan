@@ -13,7 +13,7 @@ import java.util.concurrent.atomic.AtomicInteger
 data class Capture(val metadata: JSONObject, val raw: ByteArray?, val dense: ByteArray?, val confidence: ByteArray?, val yuv: ByteArray)
 
 /** One consumer owns disk I/O. Manifest is committed only after all frame payloads are synced. */
-class ScanWriter(val directory: File, private val status: (String) -> Unit, private val preview: (Capture) -> Unit = {}) {
+class ScanWriter(val directory: File, private val settings: JSONObject, private val status: (String) -> Unit, private val preview: (Capture) -> Unit = {}) {
     private val queue = ArrayBlockingQueue<Capture>(4)
     @Volatile private var accepting = true
     @Volatile private var closing = false
@@ -27,7 +27,7 @@ class ScanWriter(val directory: File, private val status: (String) -> Unit, priv
     val queued: Int get() = queue.size
     private val worker: Thread
     init {
-        directory.mkdirs()
+        check(directory.mkdirs()) { "Could not create a new scan directory" }
         metadata(false)
         File(directory, "frames.jsonl").createNewFile()
         worker = Thread({
@@ -66,6 +66,7 @@ class ScanWriter(val directory: File, private val status: (String) -> Unit, priv
     fun await() { worker.join() }
     private fun metadata(complete: Boolean) {
         val value = JSONObject().put("schema", "arcore-scan/2").put("complete", complete).put("frame_count", count.get())
+            .put("capture_settings", settings)
             .put("raw_frames", rawCount.get()).put("dense_frames", denseCount.get()).put("capture_waits", waits)
             .put("device", android.os.Build.MODEL).put("created", directory.name).put("dropped_queue", dropped.get())
         val temporary = File(directory, "metadata.json.tmp")
