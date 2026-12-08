@@ -1,5 +1,11 @@
 # ARCore_scan
 
+The [project definition and roadmap](PROJECT_DEFINITION.md) covers the Android
+recorder, Windows reconstruction, scan format, and next device tests. The
+[development status](DEVELOPMENT_STATUS.md) records what passed on each version,
+including the local 0.1.6 builds. The [published Windows and Android packages](https://github.com/siddagivers/ARCore_scan/releases/tag/windows-android-v0.1.3)
+are version 0.1.3. The instructions below describe the 0.1.2 source on `main`.
+
 Use the 0.1.2 desktop app for scans from Android 0.1.1 or 0.1.2. The desktop
 also reads 0.1.0 scans. On the phone, **Saved** counts committed RGB/pose frames.
 **Raw** and **Dense** count frames containing each depth image. If they stay at

@@ -1,5 +1,76 @@
 # Development status
 
+The [project definition and engineering handover](PROJECT_DEFINITION.md) describes the two applications, data contract, engineering entry points and ordered acceptance tests.
+
+## Windows and Android 0.1.6 · 8 December 2026
+
+Android reports saved frames per second over a two-second window alongside the selected target. Both ZIP export and **Send to…** show a progress bar with the number of files written out of the scan total, then the bytes verified out of the closed ZIP size. Debug APK version code 7 assembled, all 17 JVM tests passed, lint found no issues and the certificate matches 0.1.5. A host JVM run of the Android exporter processed 5,052 real scan files and verified 2,153,125,473 bytes. No physical phone was connected for 0.1.6.
+
+Windows room cleanup checks dense measurements against several nearby views or confident raw depth, then filters small disconnected mesh components. The user can disable cleanup for fine detail. Windows model export runs in a background worker with progress. All 24 desktop tests passed. The frozen x64 executable passed both its software and GPU self-tests, including rendering on AMD Radeon Graphics.
+
+The December 6 sofa-room ZIP contained 1,010 tracked frames with 1920 × 1080 RGB and 160 × 90 depth. At a 10 FPS target the timestamps gave 6.18 saved FPS. With the same fusion settings, cleanup reduced disconnected components from 12,907 to 120. The cleaned GLB reopened with 384,589 triangles, of which 226,517 had photo textures. One sampled window region had zero confident raw returns and a median dense estimate of 8.71 m. Physical scale and live phone overlay alignment remain open. The handover gives the comparison settings and metric definitions.
+
+The Android APK and Windows package are built locally. The repository was public on 8 December. The published Windows/Android pair was still 0.1.3. Release of the new builds awaits the private versus public distribution decision.
+
+## Windows and Android 0.1.5
+
+The regular Android camera now shades saved surfaces blue and well-covered
+surfaces green as you revisit them during the same scan. Scan coverage also
+shades areas needing frames amber. Both use depth from the current viewpoint,
+reject tiles across depth discontinuities, and update the world map only after
+the writer commits frames. The 3D point preview uses OpenGL ES. Settings
+exposes the highest ARCore RGB profile, targets up to 30 FPS, and a manual
+GitHub update check. Public releases are checked anonymously. **Send to…** opens the Android Share menu with a
+verified scan ZIP. The APK has version code 6 and the same signer as 0.1.3.
+Android assembled successfully, all 15 JVM tests passed, and lint reported
+zero issues. No Android device was connected. Physical camera alignment,
+sustained capture rate, sharing to another app and installation from the
+updater still need on-device verification.
+
+An offline replay fed the recovered scan's committed depth, confidence and
+poses through the compiled Android coverage map. On frame 210, before adding
+that frame, 1,064 of 1,536 camera tiles qualified as covered, 39 as saved and
+433 stayed clear. The replay used recorded image calibration. Display rotation
+and overlay placement on a live phone still need verification.
+
+The Windows preview keeps geometry and textures on the graphics card. Native
+rendering of a textured synthetic mesh and point cloud was checked on AMD
+Radeon Graphics. The software renderer remains available when OpenGL fails.
+All 22 desktop tests passed. Detailed textures can use up to 96 viewpoints
+and an 8192-pixel atlas. Dense fusion can suppress foreground depth that
+several independent views contradict. The recovered room GLB was rebuilt
+and reopened locally with 582,359 triangles, 202,116 of them photo-textured.
+The previous build photo-textured 166,932 of 583,095 triangles using the
+same distance and voxel settings. These counts measure texture coverage.
+
+The local Windows x64 ZIP passed archive verification. The frozen executable
+passed both the software and native GPU self-tests. The Android APK and
+Windows ZIP are available in the workspace outputs. On December 6, GitHub
+reported that siddagivers/ARCore_scan is public. The 0.1.4 source branch and
+tag are on GitHub. Version 0.1.5 is tagged locally. GitHub rejected a draft
+targeting that local commit. Publication of 0.1.5 is awaiting the visibility
+decision.
+
+## Windows and Android 0.1.3
+
+The Windows app bakes camera photos into a UV atlas, checks reprojections
+against recorded depth and mesh visibility, previews the textured mesh and
+exports it as GLB or OBJ with materials. The remaining triangles keep their
+fused colors. The 20 desktop tests include texture orientation, occlusion,
+rendering and textured GLB/OBJ export. A real recovered scan was reprocessed
+locally and its textured GLB reopened with its image material and geometry.
+
+The Android recorder adds a screen-aligned live coverage overlay using the
+current pose and depth, with evidence accumulated from committed captures.
+The debug APK built, 11 JVM tests passed and Android lint found no issues.
+The signing certificate matches 0.1.2. On-phone visual alignment, room
+coverage and performance still need a physical test of 0.1.3.
+The release branch publishes Windows and Android only.
+The [verification run](https://github.com/siddagivers/ARCore_scan/actions/runs/47530363626)
+passed the Windows tests, frozen executable self-test, Android build, JVM tests
+and lint. The [private release](https://github.com/siddagivers/ARCore_scan/releases/tag/windows-android-v0.1.3)
+contains the Windows x64 ZIP and same-signer Android debug APK.
+
 Updated 2026-12-05. A user tested 0.1.0 on a phone and reported zero saved
 frames after 61 missing attempts while tracking, with an empty write queue.
 The old counter combined unavailable images and timestamp rejections, so the
@@ -43,7 +114,7 @@ plane and exported it to PLY, STL, OBJ and GLB. An offscreen GUI check also
 confirmed that a missing depth image is labeled and a subsequent dense frame
 is displayed.
 
-## Implemented
+## Baseline implementation through 0.1.2
 
 - Kotlin ARCore session lifecycle, Depth capability check, live OES camera preview,
   recording/pause/stop, 3/5/10 FPS selection, tracking and missing-frame counters.
@@ -65,7 +136,7 @@ is displayed.
   Disabled by default; no loop closure. Trajectory displays original poses.
 - Generated Gradle wrapper, pinned direct dependencies and cross-platform uv.lock.
 
-## Verified locally on Windows
+## Earlier local Windows verification through 0.1.2
 
 - JDK 17.0.17, Android SDK 35, Gradle 8.13, AGP 8.9.2, Kotlin 2.1.20,
   ARCore 1.57.0: assembleDebug, testDebugUnitTest and lintDebug pass.
@@ -111,10 +182,11 @@ can update in place.
 - Android direct SMB client, Keystore credential UI, resumable/checksummed transfer.
   Current Android export can use any installed SAF NAS provider; no network needed
   for capture or reconstruction.
-- Multi-scan alignment, global pose refinement, loop closure, textured mesh baking,
+- Multi-scan alignment, global pose refinement, loop closure, texture seam optimization,
   advanced reconstruction, motion keyframes, IMU, checksum manifests.
 - Rich scan library (rename/delete/thumbnails), configurable storage root,
-  performance telemetry, progress for import/export, signed release packages.
+  per-stage capture performance measurements, fine-grained import progress and
+  production-signed release packages.
 - Manual Debian 13 GUI verification and physical Xiaomi 15 Ultra tests.
 - Phone 3D preview color, trajectory overlay, pan controls and live preview while
   not recording; depth preview currently displays unrotated sensor orientation.
