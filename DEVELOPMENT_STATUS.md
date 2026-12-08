@@ -201,3 +201,18 @@ can update in place.
 5. Test tracking loss, queue overload, low storage, process kill recovery and large
    export. Verify that raw depth timestamps distinguish reprojections.
 6. Only then mark Android capture and real end-to-end reconstruction validated.
+
+## Windows x64 build validated on the Debian host (Wine) — 2026-12-08
+
+The Windows reconstruction app was built and exercised on this Linux host using a portable
+Windows x64 Python 3.12 runtime under Wine (no Windows machine required for the build).
+
+- Test suite under Wine: 18/19 pass. The single failure is the GUI smoke test only, because
+  Wine cannot load the PySide6 `QtWidgets` native DLL; it is a host limitation, not a code defect.
+- `packaging/build_desktop.py` produced `dist/ARCoreScan/ARCoreScan.exe` (PE32+ x86-64) with
+  PySide6, numpy and open3d bundled.
+- `ARCoreScan.exe --self-test` printed `PACKAGED SELF TEST PASSED`.
+- `packaging/archive_desktop.py` produced `ARCoreScan-0.1.2-windows-x64.zip` (onedir bundle).
+
+A final sanity run on a real Windows 10 machine (or the `windows-latest` CI job) remains the
+proper acceptance check; the CI workflow performs the same steps automatically on push.
