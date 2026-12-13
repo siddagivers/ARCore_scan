@@ -84,6 +84,9 @@ class MainActivity : Activity(), GLSurfaceView.Renderer {
             override fun onNothingSelected(parent: AdapterView<*>?) {}
         }
         options.addView(views, LinearLayout.LayoutParams(0,-2,1f))
+        val veilBtn=Button(this).apply { text="Veil: On" }
+        veilBtn.setOnClickListener { preview.veilOn=!preview.veilOn; veilBtn.text=if(preview.veilOn) "Veil: On" else "Veil: Off"; preview.invalidate() }
+        options.addView(veilBtn)
         options.addView(Button(this).apply { setText(R.string.send_scan); setOnClickListener {
             if(writer!=null || exports.busy || starting || saving) status("Finish recording or exporting first")
             else exports.selectScan(share=true)

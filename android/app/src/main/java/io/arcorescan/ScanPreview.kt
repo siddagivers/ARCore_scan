@@ -58,7 +58,19 @@ class ScanPreview(context: Context) : View(context) {
     @Volatile var pitch=-.2f
     @Volatile var zoom=100f
     private var lastX=0f; private var lastY=0f
-    @Synchronized fun reset() { synchronized(coverage) { coverage.clear() }; overlay=null; hasEvidence=false; voxels.clear(); pointCount=0; dirtyCloud=true; image=null; postInvalidate() }
+    /** Live camera pose + texture intrinsics for the per-point coverage veil (refreshed every frame). */
+    private val veilPose=FloatArray(16)
+    @Volatile private var veilReady=false
+    private var veilFx=0f; private var veilFy=0f; private var veilCx=0f; private var veilCy=0f
+    private var veilTexW=0; private var veilTexH=0
+    /** Projected veil dots in view pixels (x, y, argb colour), rebuilt in updateVeil(). */
+    private var veilXs=FloatArray(0)
+    private var veilYs=FloatArray(0)
+    private var veilCs=IntArray(0)
+    @Volatile private var veilN=0
+    /** Corner minimap is always shown with data; this toggles the per-point camera veil. */
+    @Volatile var veilOn=true
+    @Synchronized fun reset() { synchronized(coverage) { coverage.clear() }; overlay=null; hasEvidence=false; voxels.clear(); pointCount=0; dirtyCloud=true; image=null; veilReady=false; veilN=0; postInvalidate() }
     private fun rememberCoverage(c: Capture, w: Int, h: Int) {
         val f = c.metadata
         val source = c.dense ?: c.raw ?: return
@@ -87,7 +99,7 @@ class ScanPreview(context: Context) : View(context) {
     // Sample current visible surfaces so a wall behind a foreground object cannot paint that object green.
     fun liveCoverage(frame: Frame, recording: Boolean) {
         val selected = mode
-        if (selected != 0 && selected != 5) return
+        if (selected != 0 && selected != 5) { veilReady=false; return }
         if (!hasEvidence || frame.camera.trackingState != TrackingState.TRACKING) {
             guidance = when {
                 frame.camera.trackingState != TrackingState.TRACKING -> "Tracking paused · move slowly"
@@ -95,10 +107,13 @@ class ScanPreview(context: Context) : View(context) {
                 else -> "Start recording to see saved surfaces"
             }
             overlay = null
+            veilReady = false
             postInvalidate()
             return
         }
-        if (frame.timestamp-lastCoverage in 0 until 65_000_000L) return
+        // Veil + minimap track the camera every frame; the tile grid stays throttled to ~15 Hz.
+        updateVeil(frame)
+        if (frame.timestamp-lastCoverage in 0 until 65_000_000L) { postInvalidate(); return }
         lastCoverage = frame.timestamp
         val uv = FloatArray(displayGrid.size)
         frame.transformCoordinates2d(Coordinates2d.VIEW_NORMALIZED, displayGrid, Coordinates2d.TEXTURE_NORMALIZED, uv)
@@ -181,6 +196,8 @@ class ScanPreview(context: Context) : View(context) {
                 imageRect.set(0,0,width,height)
                 canvas.drawBitmap(it,null,imageRect,null)
             }
+            if (veilOn) drawVeil(canvas)
+            drawMinimap(canvas)
             val scale = resources.displayMetrics.density
             paint.style = Paint.Style.FILL
             paint.textSize = 13*scale
@@ -212,4 +229,117 @@ class ScanPreview(context: Context) : View(context) {
         return true
     }
     override fun performClick(): Boolean { super.performClick(); return true }
+
+    /** Colour for a voxel by coverage evidence: 2 = multi-view (green), 1 = recorded (orange), 0 = red. */
+    private fun coverageTint(evidence: Int): Int = when (evidence) {
+        2 -> Color.rgb(0, 220, 90)
+        1 -> Color.rgb(255, 140, 0)
+        else -> Color.rgb(255, 60, 0)
+    }
+
+    /** Invert a rigid 4x4 column-major matrix (camera->world pose -> world->camera view). */
+    private fun invertRigid(m: FloatArray, out: FloatArray) {
+        out[0]=m[0];  out[1]=m[4];  out[2]=m[8];  out[3]=0f
+        out[4]=m[1];  out[5]=m[5];  out[6]=m[9];  out[7]=0f
+        out[8]=m[2];  out[9]=m[6];  out[10]=m[10]; out[11]=0f
+        out[12]=-(m[0]*m[12]+m[4]*m[13]+m[8]*m[14])
+        out[13]=-(m[1]*m[12]+m[5]*m[13]+m[9]*m[14])
+        out[14]=-(m[2]*m[12]+m[6]*m[13]+m[10]*m[14])
+        out[15]=1f
+    }
+
+    /**
+     * Reproject accumulated voxels into the current camera image (world->camera via the live pose +
+     * texture intrinsics) so the veil can paint coverage colour over the real scene. Strided to bound
+     * per-frame cost. Runs on the GL thread via liveCoverage().
+     */
+    private fun updateVeil(frame: Frame) {
+        if (!veilOn || voxels.isEmpty() || width == 0) { veilReady=false; return }
+        val k = frame.camera.textureIntrinsics
+        val tex = k.imageDimensions
+        if (tex[0] <= 0 || tex[1] <= 0) { veilReady=false; return }
+        frame.camera.pose.toMatrix(veilPose, 0)
+        veilFx=k.focalLength[0]; veilFy=k.focalLength[1]; veilCx=k.principalPoint[0]; veilCy=k.principalPoint[1]
+        veilTexW=tex[0]; veilTexH=tex[1]
+        val view = FloatArray(16); invertRigid(veilPose, view)
+        val sx = width.toFloat()/veilTexW; val sy = height.toFloat()/veilTexH
+        val total = voxels.size
+        val stride = if (total > 4000) (total/4000)+1 else 1
+        val cap = total/stride + 1
+        if (veilXs.size < cap) { veilXs=FloatArray(cap); veilYs=FloatArray(cap); veilCs=IntArray(cap) }
+        var kept = 0; var seen = 0
+        val it = voxels.values.iterator()
+        while (it.hasNext()) {
+            val p = it.next()
+            if (stride > 1 && (seen++ % stride) != 0) continue
+            val x=p[0]; val y=p[1]; val z=p[2]
+            val czx = view[0]*x + view[4]*y + view[8]*z + view[12]
+            val czy = view[1]*x + view[5]*y + view[9]*z + view[13]
+            val czw = view[2]*x + view[6]*y + view[10]*z + view[14]
+            val depth = -czw
+            if (depth < 0.15f) continue
+            val u = veilFx*czx/depth + veilCx
+            val v = veilCy - veilFy*czy/depth
+            if (u < 0 || v < 0 || u >= veilTexW || v >= veilTexH) continue
+            val evidence = synchronized(coverage) { coverage.evidence(x,y,z) }
+            veilXs[kept]=u*sx; veilYs[kept]=v*sy
+            veilCs[kept]=(coverageTint(evidence) and 0x00FFFFFF) or (0x66 shl 24)
+            kept++
+        }
+        veilN=kept; veilReady=true
+    }
+
+    /** Translucent per-point coverage veil painted over the live camera (finer than the tile grid). */
+    private fun drawVeil(canvas: Canvas) {
+        if (!veilReady || veilN == 0) return
+        val radius = (min(width, height) * 0.008f).coerceIn(2f, 6f)
+        for (i in 0 until veilN) { paint.color = veilCs[i]; canvas.drawCircle(veilXs[i], veilYs[i], radius, paint) }
+    }
+
+    /**
+     * Top-down coverage minimap in the corner: every accumulated voxel coloured by evidence
+     * (green = multi-view, orange = recorded, red = unseen) with a white dot + heading line showing
+     * where the phone is. Uses world X/Z only, so it needs no calibration.
+     */
+    private fun drawMinimap(canvas: Canvas) {
+        if (voxels.size < 2 || width == 0) return
+        val scaleD = resources.displayMetrics.density
+        val size = (min(width, height) * 0.34f).coerceAtLeast(120f*scaleD)
+        val right = width - 12f; val top = 34f*scaleD
+        val left = right - size; val bottom = top + size
+        paint.style = Paint.Style.FILL
+        paint.color = Color.argb(150, 10, 12, 18)
+        canvas.drawRect(left, top, right, bottom, paint)
+        var minX=Float.POSITIVE_INFINITY; var maxX=Float.NEGATIVE_INFINITY
+        var minZ=Float.POSITIVE_INFINITY; var maxZ=Float.NEGATIVE_INFINITY
+        for (p in voxels.values) {
+            if (p[0]<minX) minX=p[0]; if (p[0]>maxX) maxX=p[0]
+            if (p[2]<minZ) minZ=p[2]; if (p[2]>maxZ) maxZ=p[2]
+        }
+        val span = max(maxX-minX, maxZ-minZ).coerceAtLeast(0.5f)
+        val cxw=(minX+maxX)/2; val czw=(minZ+maxZ)/2
+        val sc = (size - 20f) / span
+        val ox = left + size/2; val oz = top + size/2
+        val stride = if (voxels.size > 6000) (voxels.size/6000)+1 else 1
+        var i = 0
+        for (p in voxels.values) {
+            if (stride > 1 && (i++ % stride) != 0) continue
+            val evidence = synchronized(coverage) { coverage.evidence(p[0],p[1],p[2]) }
+            paint.color = coverageTint(evidence)
+            canvas.drawCircle(ox + (p[0]-cxw)*sc, oz - (p[2]-czw)*sc, 2.2f, paint)
+        }
+        // Camera position + heading from the live pose (last column = position; -column 2 = view dir).
+        if (veilReady) {
+            val camx = ox + (veilPose[12]-cxw)*sc
+            val camz = oz - (veilPose[14]-czw)*sc
+            val dx = -veilPose[8]; val dz = veilPose[10]
+            val len = sqrt(dx*dx + dz*dz).coerceAtLeast(1e-3f)
+            paint.color = Color.WHITE; paint.strokeWidth = 3f
+            canvas.drawCircle(camx, camz, 4f, paint)
+            canvas.drawLine(camx, camz, camx + dx/len*20f, camz + dz/len*20f, paint)
+            paint.strokeWidth = 1f
+        }
+        paint.color = Color.WHITE; paint.textSize = 11f*scaleD
+        canvas.drawText("coverage · green = enough data", left+5f, bottom-6f, paint)
+    }
 }
