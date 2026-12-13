@@ -96,14 +96,18 @@ class Viewport(QtWidgets.QWidget):
             w, h = self.width(), self.height()
             key = (w, h, self.yaw, self.pitch, self.zoom, tuple(self.pan))
             if self.image_key != key:
-                # Bound interactive render cost independently of mesh resolution.
-                factor = min(1., 960 / max(w, h))
-                rgb = self.surface.render(max(1, round(w*factor)), max(1, round(h*factor)),
-                                          r, self.center, self.zoom * factor, self.pan * factor)
+                # Render at native resolution for a sharp surface; only cap very large viewports to
+                # bound raycast cost. The old 960px cap downscaled most maximised windows and then
+                # smoothed the upscale, which is what made the model look blurred.
+                factor = min(1., 2048 / max(w, h))
+                rw, rh = max(1, round(w*factor)), max(1, round(h*factor))
+                rgb = self.surface.render(rw, rh, r, self.center, self.zoom * factor, self.pan * factor)
                 self.image = QtGui.QImage(rgb.data, rgb.shape[1], rgb.shape[0], rgb.strides[0],
                                           QtGui.QImage.Format.Format_RGB888).copy()
                 self.image_key = key
-            p.setRenderHint(QtGui.QPainter.RenderHint.SmoothPixmapTransform)
+            # Only smooth when the cached image is actually being resampled (huge viewports).
+            if abs(self.image.width() - w) > 1 or abs(self.image.height() - h) > 1:
+                p.setRenderHint(QtGui.QPainter.RenderHint.SmoothPixmapTransform)
             p.drawImage(self.rect(), self.image)
         else:
             self.draw_points(p, screen(self.points))
@@ -250,11 +254,27 @@ class Window(QtWidgets.QMainWindow):
         if self.worker: self.worker.requestInterruption()
     def error(self,message): self.log.appendPlainText('Error: '+message)
     def save_result(self):
-        if self.result is None: self.error('Reconstruct first'); return
+        if self.result is None:
+            QtWidgets.QMessageBox.warning(self,'Export','Reconstruct first: click Reconstruct, then export the result.')
+            self.error('Reconstruct first'); return
         filename,_=QtWidgets.QFileDialog.getSaveFileName(self,'Export model',filter='PLY (*.ply);;STL (*.stl);;OBJ (*.obj);;GLB (*.glb)')
-        if filename:
-            try: export(self.result,filename); self.log.appendPlainText('Exported '+filename)
-            except Exception as exc: self.error(str(exc))
+        if not filename: return
+        suffix=Path(filename).suffix.lower()
+        is_mesh=hasattr(self.result,'triangles')
+        if not is_mesh and suffix in ('.stl','.obj','.glb'):
+            QtWidgets.QMessageBox.warning(self,'Mesh required',
+                f'{suffix.lstrip(".").upper()} export needs a surface mesh, but the current result is a point cloud.\n\n'
+                'Tick "Build surface mesh (TSDF)" and click Reconstruct, then export again.')
+            self.log.appendPlainText(f'Export cancelled: {suffix} requires a mesh; the current result is a point cloud')
+            return
+        try:
+            export(self.result,filename)
+            size=Path(filename).stat().st_size if Path(filename).is_file() else 0
+            self.log.appendPlainText(f'Exported {filename} ({size:,} bytes)')
+            QtWidgets.QMessageBox.information(self,'Export complete',f'Saved {size:,} bytes to:\n{filename}')
+        except Exception as exc:
+            self.error(str(exc))
+            QtWidgets.QMessageBox.critical(self,'Export failed',str(exc))
     def closeEvent(self,event):
         if self.worker and self.worker.isRunning():
             self.stop(); self.log.appendPlainText('Cancelling processing; close again after it stops'); event.ignore(); return
