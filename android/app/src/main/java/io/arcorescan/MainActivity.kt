@@ -42,6 +42,7 @@ class MainActivity : Activity(), GLSurfaceView.Renderer {
     private var frameId = 0
     private var width = 1; private var height = 1
     private var installRequested = false
+    private var lastScan: File? = null
     private var lastInfo = 0L
     private val waits = mutableMapOf<String, Int>()
     private var textureBound = false
@@ -71,6 +72,7 @@ class MainActivity : Activity(), GLSurfaceView.Renderer {
         button("Pause") { paused = !paused; status(if (paused) "Paused" else "Resumed") }
         button("Stop") { stopScan() }
         button("Export") { selectExport() }
+        button("Send to") { shareScan() }
         layout.addView(controls)
         val options = LinearLayout(this)
         val views=Spinner(this).apply { adapter=ArrayAdapter(this@MainActivity,android.R.layout.simple_spinner_dropdown_item,arrayOf("Camera","Raw depth","Dense depth","Raw confidence","3D preview")) }
@@ -79,6 +81,9 @@ class MainActivity : Activity(), GLSurfaceView.Renderer {
             override fun onNothingSelected(parent: AdapterView<*>?) {}
         }
         options.addView(views, LinearLayout.LayoutParams(0,-2,1f))
+        val veilBtn=Button(this).apply { text="Veil: On" }
+        veilBtn.setOnClickListener { preview.overlay=!preview.overlay; veilBtn.text=if(preview.overlay) "Veil: On" else "Veil: Off"; preview.invalidate() }
+        options.addView(veilBtn, LinearLayout.LayoutParams(0,-2,1f))
         options.addView(Button(this).apply { setText(R.string.settings); setOnClickListener { settings() } })
         layout.addView(options)
         setContentView(layout)
@@ -301,6 +306,7 @@ class MainActivity : Activity(), GLSurfaceView.Renderer {
         surface.queueEvent {
             val old=writer ?: return@queueEvent
             saving=true; writer=null
+            lastScan = old.directory
             old.finish(JSONObject(waits.toMap()).put("untracked", untracked))
             Thread { old.await(); saving=false; status(if(old.failure==null) "Saved ${old.count.get()} frames to ${old.directory.name}" else "Interrupted: ${old.failure}") }.start()
         }
@@ -308,6 +314,13 @@ class MainActivity : Activity(), GLSurfaceView.Renderer {
     private fun selectExport() {
         if (writer != null || exports.busy || saving || starting) { status("Finish recording or exporting first"); return }
         exports.selectScan()
+    }
+    private fun shareScan() {
+        if (writer != null || exports.busy || saving || starting) { status("Finish recording or exporting first"); return }
+        val dir = lastScan ?: File(File(getExternalFilesDir(null), "scans"), "").listFiles()
+            ?.filter { it.isDirectory }?.maxByOrNull { it.lastModified() }
+        if (dir == null) { status("Record a scan first"); return }
+        exports.share(dir)
     }
     override fun onSaveInstanceState(state: Bundle) {
         super.onSaveInstanceState(state)

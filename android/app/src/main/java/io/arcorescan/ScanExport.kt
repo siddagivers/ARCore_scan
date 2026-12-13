@@ -11,6 +11,7 @@ import android.provider.OpenableColumns
 import android.widget.EditText
 import java.io.File
 import java.io.FileNotFoundException
+import androidx.core.content.FileProvider
 
 internal class ScanExport(private val activity: Activity, private val status: (String) -> Unit) {
     private val prefs = activity.getSharedPreferences("export", Activity.MODE_PRIVATE)
@@ -54,6 +55,34 @@ internal class ScanExport(private val activity: Activity, private val status: (S
             if (folder == null) pickFile(directory) else askName(directory, folder)
         }.show()
     }
+    /** Zip the given scan into the cache and hand it to another app via ACTION_SEND. */
+    fun share(directory: File) {
+        if (busy) { status("Finish the current export first"); return }
+        if (!directory.isDirectory) { status("Scan not found"); return }
+        busy = true
+        status("Preparing ${directory.name} to send…")
+        Thread {
+            try {
+                val out = File(activity.cacheDir, directory.name + ".zip")
+                ScanArchive.write(directory, out.outputStream())
+                val uri = FileProvider.getUriForFile(activity, activity.packageName + ".fileprovider", out)
+                val send = Intent(Intent.ACTION_SEND).apply {
+                    type = "application/zip"
+                    putExtra(Intent.EXTRA_STREAM, uri)
+                    putExtra(Intent.EXTRA_SUBJECT, directory.name)
+                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                }
+                val chooser = Intent.createChooser(send, "Send ${directory.name}")
+                activity.runOnUiThread {
+                    try { activity.startActivity(chooser) } catch (e: Exception) { status("No app to send to: ${e.message}") }
+                    busy = false
+                }
+            } catch (e: Exception) {
+                activity.runOnUiThread { status("Send failed: ${e.message}"); busy = false }
+            }
+        }.start()
+    }
+
     private fun pickFile(directory: File) {
         selected = directory
         activity.startActivityForResult(Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
