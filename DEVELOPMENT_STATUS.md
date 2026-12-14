@@ -1,5 +1,15 @@
 # Development status
 
+## Desktop 0.1.6 — surface smoothing option
+
+The reconstruction options gain **Smooth mesh surface**: an optional Taubin
+smoothing pass after TSDF mesh extraction. Taubin filtering removes the
+voxel-grid staircasing and sensor noise that make scans look bumpy, without the
+shrinkage of plain Laplacian smoothing, so sharp edges and overall scale are
+preserved. The option is off by default, only available when a mesh is being
+built, and covered by an end-to-end test that checks topology and scale are
+unchanged. All 22 desktop tests pass.
+
 ## Single branch, desktop 0.1.5 and Android 0.1.6
 
 The previously separate `main` and `windows-android/0.1.x` lineages were merged
