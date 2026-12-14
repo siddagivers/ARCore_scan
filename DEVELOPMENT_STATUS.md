@@ -1,5 +1,15 @@
 # Development status
 
+## Desktop 0.1.7 — photo color harmonization
+
+Textured reconstructions showed hard color patches where adjacent triangles
+were sourced from different photos: each phone/ARCore frame carries its own
+exposure and white balance, so neighbouring atlas tiles clashed at the seams.
+Every photo is now colour-harmonised against the first selected view (per-channel
+mean matching, gains clamped to 0.6–1.6 so dark frames are not amplified) before
+it is packed into the texture atlas. Combined with the 0.1.6 Taubin smoothing
+option this removes most of the visible patchwork. All 22 desktop tests pass.
+
 ## Desktop 0.1.6 — surface smoothing option
 
 The reconstruction options gain **Smooth mesh surface**: an optional Taubin

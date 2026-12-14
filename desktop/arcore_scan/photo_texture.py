@@ -58,6 +58,11 @@ def bake_photos(mesh, scan, views, settings, progress, cancelled):
     best = np.zeros(len(faces), dtype=np.float32)
     scene = o3d.t.geometry.RaycastingScene()
     scene.add_triangles(o3d.core.Tensor(verts), o3d.core.Tensor(faces.astype(np.uint32)))
+    # Neighbouring atlas tiles come from different photos whose exposure and
+    # white balance differ; without correction this shows up as hard color
+    # steps at texture seams. Match every photo's per-channel mean to the
+    # first selected view (gains limited so dark frames are not amplified).
+    reference = None
     for slot, (frame, pose) in enumerate(chosen):
         if cancelled():
             raise InterruptedError('Reconstruction cancelled')
@@ -86,6 +91,13 @@ def bake_photos(mesh, scan, views, settings, progress, cancelled):
         tolerance = max(.035, 2*settings.voxel) + .022*z[ix]
         ix = ix[(np.abs(measured-z[ix]) <= tolerance) & (np.abs(nearest[v[ix],u[ix]]-z[ix]) <= tolerance)]
 
+        photo = Image.fromarray(rgb)
+        # Harmonize exposure/white balance against the reference photo.
+        small = np.asarray(photo.convert('RGB').resize((48, 36)), dtype=np.float32).reshape(-1, 3).mean(axis=0)
+        if reference is None:
+            reference = np.maximum(small, 1.)
+        gain = np.clip(reference / np.maximum(small, 1.), .6, 1.6)
+        rgb = np.clip(rgb.astype(np.float32) * gain, 0, 255).astype(np.uint8)
         photo = Image.fromarray(rgb)
         gray = np.asarray(photo.convert('L').resize((120,90)), dtype=np.float32)
         detail = np.clip(np.mean(np.abs(np.diff(gray,axis=1))) / 8, .65, 1.4)
