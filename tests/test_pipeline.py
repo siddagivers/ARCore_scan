@@ -76,6 +76,10 @@ def test_open3d_end_to_end_and_exports(scan,tmp_path):
     assert np.abs(np.asarray(mesh.vertices)[:,2]+2).max()<.03
     for extension in ['ply','stl','obj','glb']:
         path=tmp_path/f'model.{extension}'; export(mesh,path); assert path.stat().st_size>100
+    smoothed=reconstruct(scan,Settings(source='dense',denoise=True),mesh=True)
+    # Taubin smoothing keeps topology and overall scale.
+    assert len(smoothed.triangles)==len(mesh.triangles)
+    np.testing.assert_allclose(np.asarray(smoothed.vertices)[:,2],-2,atol=.03)
 
 def test_gui_smoke(scan,monkeypatch):
     monkeypatch.setenv('QT_QPA_PLATFORM','offscreen')

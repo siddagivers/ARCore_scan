@@ -17,6 +17,7 @@ class Settings:
     photo_textures: bool = False
     consistent_depth: bool = False
     detailed_textures: bool = False
+    denoise: bool = False
     def validate(self):
         if self.source not in ('raw','dense') or not 0 <= self.confidence <= 255 or not 0 < self.minimum < self.maximum or not 0 < self.voxel < self.truncation or self.step < 1:
             raise ValueError('Invalid reconstruction parameters')
@@ -92,6 +93,15 @@ def reconstruct(scan, settings, mesh=False, progress=lambda value: None, cancell
         raise ValueError(f'No {settings.source} depth was recorded. Inspect other streams in the frame viewer.')
     if mesh:
         result = volume.extract_triangle_mesh()
+        if settings.denoise and len(result.vertices):
+            # Taubin smoothing: suppresses TSDF voxel-grid staircasing and scan
+            # noise while preserving sharp edges and overall scale (unlike plain
+            # Laplacian smoothing it does not shrink the model).
+            smoothed = result
+            for _ in range(2):
+                smoothed = smoothed.filter_smooth_taubin(number_of_iterations=10, lambda_filter=0.5, mu=-0.53)
+            if len(smoothed.triangles) == len(result.triangles):
+                result = smoothed
         if not len(result.triangles):
             raise ValueError('No surface reconstructed; try dense depth or a larger voxel size')
         result.compute_vertex_normals()

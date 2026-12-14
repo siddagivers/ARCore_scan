@@ -160,6 +160,8 @@ class Window(QtWidgets.QMainWindow):
         self.photos=QtWidgets.QCheckBox('Use camera photos for texture'); self.photos.setChecked(True); form.addRow(self.photos)
         self.detail = QtWidgets.QCheckBox('Detailed textures (up to 8K)'); form.addRow(self.detail)
         self.consistency = QtWidgets.QCheckBox('Reject conflicting dense depth'); form.addRow(self.consistency)
+        self.denoise = QtWidgets.QCheckBox('Smooth mesh surface'); form.addRow(self.denoise)
+        self.denoise.setToolTip('Taubin smoothing reduces voxel staircasing and sensor noise without shrinking the model.')
         windows = sys.platform == 'win32'
         self.detail.setVisible(windows); self.consistency.setVisible(windows)
         self.detail.setChecked(windows); self.consistency.setChecked(windows)
@@ -167,6 +169,7 @@ class Window(QtWidgets.QMainWindow):
             self.photos.setEnabled(self.mesh.isChecked())
             self.detail.setEnabled(self.mesh.isChecked() and self.photos.isChecked())
             self.consistency.setEnabled(self.mesh.isChecked() and self.source.currentText() == 'dense')
+            self.denoise.setEnabled(self.mesh.isChecked())
         self.mesh.toggled.connect(update_mesh_options)
         self.photos.toggled.connect(update_mesh_options)
         self.source.currentTextChanged.connect(update_mesh_options)
@@ -234,7 +237,7 @@ class Window(QtWidgets.QMainWindow):
     def start(self):
         if self.scan is None: self.error('Import a scan first'); return
         settings=Settings(source=self.source.currentText(),confidence=self.conf.value(),minimum=self.minimum.value(),maximum=self.maximum.value(),voxel=self.voxel.value(),truncation=self.trunc.value(),outliers=self.outliers.isChecked(),refine=self.refine.isChecked(),photo_textures=self.photos.isChecked(),
-                          consistent_depth=self.consistency.isChecked(), detailed_textures=self.detail.isChecked())
+                          consistent_depth=self.consistency.isChecked(), detailed_textures=self.detail.isChecked(), denoise=self.denoise.isChecked())
         self.worker=Worker(self.scan,settings,self.mesh.isChecked()); self.bar.setValue(0)
         self.worker.progress.connect(self.bar.setValue); self.worker.done.connect(self.completed); self.worker.failed.connect(self.error); self.worker.finished.connect(self.finished)
         for b in (self.open,self.archive,self.build,self.save): b.setEnabled(False)
