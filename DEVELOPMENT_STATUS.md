@@ -1,5 +1,30 @@
 # Development status
 
+## Single branch, desktop 0.1.5 and Android 0.1.6
+
+The previously separate `main` and `windows-android/0.1.x` lineages were merged
+into one `main` branch (the feature branches were deleted; their commits remain
+reachable through the merge). The unified tree keeps the richer 0.1.4 codebase
+and adds the fixes and features below.
+
+**Desktop 0.1.5** fixes two reported issues. The viewport rendered the surface
+at a 960 px cap and then smoothly upscaled it, which blurred the model on any
+maximised or large window; it now renders at native resolution (2048 px cap) and
+only smooths when genuinely resampling. STL/OBJ/GLB export could appear to do
+nothing when the result was a point cloud, because the reason was only written to
+the log pane; export now shows explicit dialogs (a mesh-required warning, a
+success confirmation with the full path and byte count, and a failure popup).
+A user confirmed on Windows that the textured preview improved and an STL file
+was produced. All 22 desktop tests and the frozen self-test pass; CI is green.
+
+**Android 0.1.6** restores the corner coverage minimap (top-down patch plot with
+a white position/heading marker) and the per-point camera veil (translucent
+coverage tint reprojected onto the live view, strided to about 4,000 dots) into
+the merged CoverageMap preview, alongside the tile-grid HUD. A Veil on/off toggle
+was added to the options row. The debug APK assembles, all JVM tests and lint
+pass, and CI is green. Physical on-device alignment of the veil and minimap is
+still pending.
+
 ## Windows and Android 0.1.4
 
 The regular Android camera now shades saved surfaces blue and well-covered

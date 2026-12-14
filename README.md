@@ -1,11 +1,13 @@
 # ARCore_scan
 
-This release branch contains Windows and Android 0.1.4. Windows can import
-recordings from Android 0.1.1 through 0.1.4. The desktop
-also reads 0.1.0 scans. On the phone, **Saved** counts committed RGB/pose frames.
-**Raw** and **Dense** count frames containing each depth image. If they stay at
-zero, aim at a well-lit textured object about a metre away and move sideways
-slowly. The per-stream wait counts also appear in exported metadata after Stop.
+This single `main` branch contains the full Windows and Android feature set
+(currently desktop 0.1.5 and Android 0.1.6; the earlier `windows-android/0.1.x`
+branches were merged in and removed). Windows can import recordings from Android
+0.1.1 through 0.1.6. The desktop also reads 0.1.0 scans. On the phone, **Saved**
+counts committed RGB/pose frames. **Raw** and **Dense** count frames containing
+each depth image. If they stay at zero, aim at a well-lit textured object about a
+metre away and move sideways slowly. The per-stream wait counts also appear in
+exported metadata after Stop.
 
 Offline room/object scanning with a Kotlin ARCore recorder and a Python
 PySide6/Open3D reconstruction application for Windows and Linux. CPU processing
@@ -31,6 +33,11 @@ verification and remaining features.
    the same scan. Missing depth stays clear. The overlay estimates coverage at
    0.2–5 m and remembers up to 60,000 patches of 12 cm. Camera tracking must be
    active. Starting a new scan or switching camera configurations resets the map.
+    A **corner minimap** additionally plots every saved patch top-down: green for
+    multi-view, orange for single-view, red for unseen, with a white dot and line
+    showing the phone's position and heading. The **Veil** button (options row)
+    toggles a finer per-point coverage tint reprojected straight onto the camera
+    image; it sits alongside the tile grid and can be switched off if busy.
 3. Use **Pause** to pause/resume, then **Stop** and wait for saving.
 4. Tap **Export**, select a stored scan and save its ZIP. Keep the recorder
    open until **Verified** appears before copying the file to another device.
