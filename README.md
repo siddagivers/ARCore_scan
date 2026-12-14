@@ -1,9 +1,9 @@
 # ARCore_scan
 
 This single `main` branch contains the full Windows and Android feature set
-(currently desktop 0.1.7 and Android 0.1.6; the earlier `windows-android/0.1.x`
+(currently desktop 0.1.7 and Android 0.1.7; the earlier `windows-android/0.1.x`
 branches were merged in and removed). Windows can import recordings from Android
-0.1.1 through 0.1.6. The desktop also reads 0.1.0 scans. On the phone, **Saved**
+0.1.1 through 0.1.7. The desktop also reads 0.1.0 scans. On the phone, **Saved**
 counts committed RGB/pose frames. **Raw** and **Dense** count frames containing
 each depth image. If they stay at zero, aim at a well-lit textured object about a
 metre away and move sideways slowly. The per-stream wait counts also appear in

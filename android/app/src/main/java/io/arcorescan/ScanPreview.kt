@@ -326,13 +326,19 @@ class ScanPreview(context: Context) : View(context) {
             if (stride > 1 && (i++ % stride) != 0) continue
             val evidence = synchronized(coverage) { coverage.evidence(p[0],p[1],p[2]) }
             paint.color = coverageTint(evidence)
-            canvas.drawCircle(ox + (p[0]-cxw)*sc, oz - (p[2]-czw)*sc, 2.2f, paint)
+            // True top-down view: +X right, +Z down the screen (right-handed world,
+            // viewer above with +Y toward them). Plotting +Z upwards would mirror
+            // the map and make the heading pin appear rotated the wrong way.
+            canvas.drawCircle(ox + (p[0]-cxw)*sc, oz + (p[2]-czw)*sc, 2.2f, paint)
         }
-        // Camera position + heading from the live pose (last column = position; -column 2 = view dir).
+        // Camera position + heading from the live pose. toMatrix is column-major:
+        // columns 0-2 are the camera X/Y/Z axes in world space and the camera looks
+        // along -Z, so world forward = -(column 2); with +Z down the screen the
+        // screen-y component keeps the same sign as the world z component.
         if (veilReady) {
             val camx = ox + (veilPose[12]-cxw)*sc
-            val camz = oz - (veilPose[14]-czw)*sc
-            val dx = -veilPose[8]; val dz = veilPose[10]
+            val camz = oz + (veilPose[14]-czw)*sc
+            val dx = -veilPose[8]; val dz = -veilPose[10]
             val len = sqrt(dx*dx + dz*dz).coerceAtLeast(1e-3f)
             paint.color = Color.WHITE; paint.strokeWidth = 3f
             canvas.drawCircle(camx, camz, 4f, paint)

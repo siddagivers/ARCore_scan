@@ -1,5 +1,15 @@
 # Development status
 
+## Android 0.1.7 — minimap orientation fix
+
+The corner coverage minimap plotted world +Z upwards, which mirrored the map
+(a true top-down view of the right-handed ARCore world needs +Z down the
+screen when +X is right). The mirrored plot made the white heading pin appear
+rotated/reversed relative to the direction the phone was actually pointing.
+Voxels, the camera dot and the heading line now all use the corrected
+top-down projection, verified against the right-handed screen convention
+(right × down = view direction). Debug APK assembles; JVM tests and lint pass.
+
 ## Desktop 0.1.7 — photo color harmonization
 
 Textured reconstructions showed hard color patches where adjacent triangles
