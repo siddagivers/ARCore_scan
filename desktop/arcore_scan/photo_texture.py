@@ -109,11 +109,34 @@ def bake_photos(mesh, scan, views, settings, progress, cancelled):
         # Check the whole face is in the image; do not extend a border texel across a triangle.
         corners = (verts[faces[ix]]-eye) @ rot
         corner_z = np.maximum(.01, corners[:,:,2])
+        # A face is only trustworthy if every corner agrees with the measured depth;
+        # corners landing on depth that contradicts their surface mean the photo pixel
+        # belongs to another object (occluder/adjacent furniture) that would be ghosted
+        # onto this surface. Missing depth (0) passes; the centroid ray test already
+        # validated the middle of the face.
+        uc = np.rint(fx*corners[:,:,0]/corner_z+cx).astype(int)
+        vc = np.rint(fy*corners[:,:,1]/corner_z+cy).astype(int)
+        inb = (uc >= 0) & (vc >= 0) & (uc < w) & (vc < h)
+        cd = np.zeros(uc.shape, dtype=np.float32)
+        cd[inb] = depth[vc[inb],uc[inb]].astype(np.float32)*.001
+        tolc = max(.035, 2*settings.voxel) + .022*corner_z
+        corner_ok = (~inb) | (cd <= 0) | (np.abs(cd-corner_z) <= tolc)
         px = color_coordinates(frame, fx*corners[:,:,0]/corner_z+cx, fy*corners[:,:,1]/corner_z+cy)
         rw, rh = photo.size
         inside = ((corners[:,:,2] > 0) & (px[:,:,0] >= 0) & (px[:,:,1] >= 0) &
-                  (px[:,:,0] <= rw-1) & (px[:,:,1] <= rh-1)).all(axis=1)
+                  (px[:,:,0] <= rw-1) & (px[:,:,1] <= rh-1)).all(axis=1) & corner_ok.all(axis=1)
         ix, px = ix[inside], px[inside]
+        # Erode each UV triangle towards its centroid by at least ~1.5 atlas texels
+        # so bilinear sampling near an edge cannot read pixels just outside the
+        # triangle's footprint in the photo (neighbouring surfaces bleeding across
+        # every triangle boundary - the fine-grained patchwork in exports).
+        if len(ix):
+            cen = px.mean(axis=1, keepdims=True)
+            maxe = np.maximum(np.linalg.norm(px[:,1]-px[:,0],axis=1),
+                   np.maximum(np.linalg.norm(px[:,2]-px[:,1],axis=1), np.linalg.norm(px[:,0]-px[:,2],axis=1)))
+            area2 = np.abs(np.cross(px[:,1]-px[:,0], px[:,2]-px[:,0]))
+            ratio = (1.5/max(scale,1e-2))*maxe/np.maximum(area2, 1e-6)
+            px = cen + (px-cen)*np.clip(1-ratio, .35, 1.)[:,None,None]
         best[ix] = score[inside]
         pw, ph = max(1, round(rw*scale)), max(1, round(rh*scale))
         ox, oy = (slot%cols)*tw, (slot//cols)*th
@@ -123,8 +146,79 @@ def bake_photos(mesh, scan, views, settings, progress, cancelled):
         uv[ix,:,1] = 1-(oy+2+(px[:,:,1]+.5)*ph/rh)/atlas.shape[0]
         progress(78 + round(21*(slot+1)/len(chosen)))
     if np.any(best):
+        level_seams(atlas, uv, faces, chosen, scale, tw, th, cols)
         mesh.triangle_uvs = o3d.utility.Vector2dVector(uv.reshape(-1,2))
         mesh.textures = [o3d.geometry.Image(atlas)]
+
+
+def level_seams(atlas, uv, faces, chosen, scale, tw, th, cols):
+    """Fit one per-channel gain per photo tile so both sides of every cross-tile
+    mesh edge agree in colour. Global exposure matching (above) equalises whole
+    photos; this removes the residual hard steps exactly where two different
+    frames meet on the surface, which is what reads as 'bad stitching'.
+    Median-ratio fits are robust to moving objects and a few bad faces."""
+    rows = atlas.shape[0]//th
+    H, W = atlas.shape[:2]
+    # uv v is stored flipped (1 - y/H) for GL conventions; atlas rows are y.
+    cen_uv = uv.mean(axis=1)
+    slot = (((1-cen_uv[:,1])*H//th).astype(np.int64)*cols +
+            (cen_uv[:,0]*W//tw).astype(np.int64))
+    slot[uv[:,0,0] < 0] = -1
+    F = len(faces)
+    edges = np.vstack((faces[:,[0,1]], faces[:,[1,2]], faces[:,[2,0]]))
+    key = np.sort(edges, axis=1)
+    order = np.lexsort((key[:,1], key[:,0]))
+    adj = (key[order][1:] == key[order][:-1]).all(axis=1)
+    fa = order[:-1][adj] % F
+    fb = order[1:][adj] % F
+    both = (slot[fa] >= 0) & (slot[fb] >= 0) & (slot[fa] != slot[fb])
+    fa, fb = fa[both], fb[both]
+    if not len(fa):
+        return
+    ca = np.stack((cen_uv[fa,0]*(W-1), (1-cen_uv[fa,1])*(H-1)), axis=1).astype(int).clip([0,0],[W-1,H-1])
+    cb = np.stack((cen_uv[fb,0]*(W-1), (1-cen_uv[fb,1])*(H-1)), axis=1).astype(int).clip([0,0],[W-1,H-1])
+    tile_a, tile_b = slot[fa], slot[fb]
+    rect_w = np.array([max(1, round(f['rgb_size'][0]*scale)) for f, _ in chosen])
+    rect_h = np.array([max(1, round(f['rgb_size'][1]*scale)) for f, _ in chosen])
+    sa = atlas[ca[:,1], ca[:,0]].astype(np.float64)
+    sb = atlas[cb[:,1], cb[:,0]].astype(np.float64)
+    # Global least squares over per-tile log gains: minimise the summed squared
+    # log colour differences across every cross-tile edge. Pairwise matching
+    # would diverge (A chases B while B chases A); solving the whole graph at
+    # once is consistent and needs one 96x96 linear system per channel.
+    n = cols * rows
+    gains = np.ones((n, 3))
+    for ch in range(3):
+        keep = (sa[:,ch] > 8) & (sb[:,ch] > 8) & (sa[:,ch] < 254) & (sb[:,ch] < 254)
+        if keep.sum() < 20:
+            continue
+        a_, b_ = tile_a[keep], tile_b[keep]
+        d = np.log((sb[keep,ch]+1.)/(sa[keep,ch]+1.))
+        med = np.median(d)
+        mad = np.median(np.abs(d-med)) * 1.4826
+        sel = np.abs(d-med) < max(3*mad, .15)  # drop ghosts/moving objects
+        if sel.sum() < 20:
+            continue
+        a_, b_, d = a_[sel], b_[sel], d[sel]
+        M = np.zeros((n, n))
+        rhs = np.zeros(n)
+        idx = np.arange(len(a_))
+        np.add.at(M, (a_, a_), 1.); np.add.at(M, (b_, b_), 1.)
+        np.add.at(M, (a_, b_), -1.); np.add.at(M, (b_, a_), -1.)
+        # Minimise sum ((L_b - L_a) + d)^2 where d = log(sb/sa): derivative
+        # gives Laplacian L with rhs[a] += d, rhs[b] -= d.
+        np.add.at(rhs, a_, d); np.add.at(rhs, b_, -d)
+        M[np.arange(n), np.arange(n)] += .25  # keep gains near neutral where unconstrained
+        try:
+            L = np.linalg.solve(M, rhs)
+        except np.linalg.LinAlgError:
+            continue
+        gains[:, ch] = np.clip(np.exp(L), .5, 2.)
+    for t in np.flatnonzero((gains != 1.).any(axis=1)):
+        ox, oy = (t % cols)*tw, (t//cols)*th
+        core = atlas[oy+2:oy+2+rect_h[t], ox+2:ox+2+rect_w[t]]
+        if core.size:
+            core[...] = np.clip(core*gains[t], 0, 255).astype(np.uint8)
 
 
 def export_photos(mesh, path):

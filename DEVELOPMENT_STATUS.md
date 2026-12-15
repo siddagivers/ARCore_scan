@@ -1,5 +1,29 @@
 # Development status
 
+## Desktop 0.1.8 — texture seam fixes (measured on a real 681-frame scan)
+
+Bad stitching had four independent causes, all fixed:
+
+1. **Bleeding across every triangle edge.** UV corners sat exactly on the
+   projected triangle outline, so bilinear sampling read photo pixels just
+   outside the surface (neighbouring furniture, occluders) into the triangle.
+   UV triangles are now eroded towards their centroid by ~1.5 atlas texels.
+2. **Occluder ghosting.** A face was trusted if its centroid matched the
+   measured depth, even when its corners landed on a different object in the
+   photo. All three corners must now agree with depth (missing depth passes).
+3. **Cross-exposure steps.** The per-photo global-mean matching was not enough.
+   `level_seams()` now solves one global least-squares system per channel over
+   all photo tiles (Laplacian graph of colour differences across every
+   cross-tile mesh edge; MAD-rejected outliers; gains clamped 0.5-2.0) so both
+   sides of every seam agree, not just each photo vs. the first frame.
+4. A sign error in the initial per-tile gain fit (A chased B while B chased A)
+   was removed by the global solve.
+
+Measured coplanar cross-tile seam discontinuity (the seams the eye reads):
+edges >30/765 dropped 57.4% -> 25.6%, >60 dropped 30.0% -> 12.9%, p95 jump
+173 -> 125, against a 17.3%/88 noise floor for same-photo pairs. Side-view
+renders show crisp door grain and a continuous wall. 22/22 tests pass.
+
 ## Android 0.1.7 — minimap orientation fix
 
 The corner coverage minimap plotted world +Z upwards, which mirrored the map
