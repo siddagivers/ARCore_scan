@@ -1,5 +1,25 @@
 # Development status
 
+## Android 0.1.8 — live quality hints, on-phone stitch preview, camera off
+
+1. **Scan-quality hints during recording.** The guidance banner now appends live
+   warnings: light level (mean luma of the camera frame — ARCore does not expose
+   shutter time, so brightness is the practical proxy; below Y≈70 the exposure is
+   almost certainly longer than 1/200 s and depth will suffer), rolling raw-depth
+   confidence percentage, green coverage percentage with a "revisit red areas"
+   prompt, and a decaying "move slower" streak when tracking/queue drops spike.
+2. **On-phone stitching.** The 3D preview became a true stitch preview: every
+   accumulated voxel now carries the RGB sampled from its captured YUV frame and
+   renders in real colour (interleaved GL point cloud, drag to orbit, pinch to
+   zoom), so the room visibly assembles on the phone while/after scanning.
+3. **Camera off button.** A Camera: On/Off toggle pauses the ARCore session and
+   GL rendering completely (battery/heat) when not recording. Export/share and
+   the stop-flush now auto-pause the camera while the ZIP is written and verify,
+   then resume it automatically; a manually switched-off camera stays off across
+   activity resumes.
+
+Debug APK assembles; JVM tests and lint pass.
+
 ## Desktop 0.1.8 — texture seam fixes (measured on a real 681-frame scan)
 
 Bad stitching had four independent causes, all fixed:

@@ -17,6 +17,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
 import java.util.*
+import kotlin.math.max
 import javax.microedition.khronos.egl.EGLConfig
 import javax.microedition.khronos.opengles.GL10
 
@@ -40,12 +41,17 @@ class MainActivity : Activity(), GLSurfaceView.Renderer {
     @Volatile private var starting = false
     @Volatile private var destroyed = false
     @Volatile private var pendingWriter: ScanWriter? = null
+    @Volatile private var cameraOff = false
+    @Volatile private var cameraAuto = false
+    private var cameraBtn: Button? = null
     private var lastTimestamp = 0L
     private var lastRaw = 0L
     private var frameId = 0
     private var width = 1; private var height = 1
     private var installRequested = false
     private var lastInfo = 0L
+    private var lastBadSeen = 0
+    private var motionStreak = 0
     private val waits = mutableMapOf<String, Int>()
     private var textureBound = false
     private var untracked = 0
@@ -78,7 +84,7 @@ class MainActivity : Activity(), GLSurfaceView.Renderer {
         button("Export") { selectExport() }
         layout.addView(controls)
         val options = LinearLayout(this)
-        val views=Spinner(this).apply { adapter=ArrayAdapter(this@MainActivity,android.R.layout.simple_spinner_dropdown_item,arrayOf("Camera","Raw depth","Dense depth","Raw confidence","3D preview","Scan coverage")); setSelection(0) }
+        val views=Spinner(this).apply { adapter=ArrayAdapter(this@MainActivity,android.R.layout.simple_spinner_dropdown_item,arrayOf("Camera","Raw depth","Dense depth","Raw confidence","Stitch preview","Scan coverage")); setSelection(0) }
         views.onItemSelectedListener=object : AdapterView.OnItemSelectedListener {
             override fun onItemSelected(parent: AdapterView<*>?, view: android.view.View?, position: Int, id: Long) { preview.mode=position; preview.invalidate() }
             override fun onNothingSelected(parent: AdapterView<*>?) {}
@@ -87,6 +93,9 @@ class MainActivity : Activity(), GLSurfaceView.Renderer {
         val veilBtn=Button(this).apply { text="Veil: On" }
         veilBtn.setOnClickListener { preview.veilOn=!preview.veilOn; veilBtn.text=if(preview.veilOn) "Veil: On" else "Veil: Off"; preview.invalidate() }
         options.addView(veilBtn)
+        cameraBtn = Button(this).apply { text = "Camera: On" }
+        cameraBtn!!.setOnClickListener { toggleCamera() }
+        options.addView(cameraBtn)
         options.addView(Button(this).apply { setText(R.string.send_scan); setOnClickListener {
             if(writer!=null || exports.busy || starting || saving) status("Finish recording or exporting first")
             else exports.selectScan(share=true)
@@ -94,9 +103,14 @@ class MainActivity : Activity(), GLSurfaceView.Renderer {
         options.addView(Button(this).apply { setText(R.string.settings); setOnClickListener { settings() } })
         layout.addView(options)
         setContentView(layout)
+        cameraGuard()
     }
     override fun onResume() {
         super.onResume()
+        // A manually switched-off camera stays off across activity resumes.
+        if (cameraOff && !cameraAuto) { surface.onPause(); return }
+        cameraOff = false
+        runOnUiThread { cameraBtn?.text = "Camera: On" }
         resumeArCore()
     }
     private fun resumeArCore() {
@@ -225,6 +239,10 @@ class MainActivity : Activity(), GLSurfaceView.Renderer {
             preview.liveCoverage(frame, output != null && !paused && output.failure == null)
             if (frame.timestamp-lastInfo > 500_000_000L) {
                 lastInfo=frame.timestamp
+                val bad = untracked + (output?.dropped?.get() ?: 0)
+                motionStreak = if (bad > lastBadSeen) motionStreak + (bad - lastBadSeen) else max(0, motionStreak - 1)
+                lastBadSeen = bad
+                preview.motionBad = motionStreak
                 if (output != null && output.failure == null) {
                     val counts = "Saved ${output.count.get()} · raw ${output.rawCount.get()} · dense ${output.denseCount.get()}"
                     val reasons = waits.entries.joinToString { "${it.key} ${it.value}" }
@@ -261,6 +279,12 @@ class MainActivity : Activity(), GLSurfaceView.Renderer {
         ) ?: return
         val size = raw ?: dense ?: confidence
         require(listOfNotNull(raw, dense, confidence).all { it.width == size?.width && it.height == size.height })
+        // Live light-quality signal: mean luma of the captured Y plane. ARCore does
+        // not expose shutter/exposure time, so brightness is the practical proxy.
+        val yb = rgb.bytes; val yLen = rgb.width*rgb.height
+        var sum = 0L; var n = 0; var i = 0
+        while (i < yLen) { sum += yb[i].toInt() and 255; n++; i += 61 }
+        if (n > 0) preview.luma = (sum/n).toInt()
         val corners=FloatArray(6)
         frame.transformCoordinates2d(Coordinates2d.TEXTURE_NORMALIZED,floatArrayOf(0f,0f,1f,0f,0f,1f),Coordinates2d.IMAGE_PIXELS,corners)
         val pose=FloatArray(16); frame.camera.pose.toMatrix(pose,0)
@@ -307,7 +331,7 @@ class MainActivity : Activity(), GLSurfaceView.Renderer {
                 if(destroyed) { created.finish(); pendingWriter=null; starting=false; return@Thread }
                 surface.queueEvent {
                     if(destroyed) { created.finish() } else {
-                        captureSize=""; frameId=0; lastRaw=-1; lastTimestamp=0; waits.clear(); untracked=0; paused=false; writer=created
+                        captureSize=""; frameId=0; lastRaw=-1; lastTimestamp=0; waits.clear(); untracked=0; paused=false; lastBadSeen=0; motionStreak=0; writer=created
                     }
                     pendingWriter=null; starting=false
                 }
@@ -325,6 +349,43 @@ class MainActivity : Activity(), GLSurfaceView.Renderer {
     private fun selectExport() {
         if (writer != null || exports.busy || saving || starting) { status("Finish recording or exporting first"); return }
         exports.selectScan()
+    }
+
+    /** Turns the camera (and GL rendering) off to save battery/heat; blocked while recording. */
+    private fun toggleCamera() {
+        val active = session ?: return
+        if (writer != null || starting) { status("Stop recording before turning the camera off"); return }
+        if (cameraOff) {
+            cameraOff = false; cameraAuto = false
+            runOnUiThread { cameraBtn?.text = "Camera: On" }
+            resumeArCore()
+        } else {
+            cameraAuto = false; cameraOff = true
+            runOnUiThread { cameraBtn?.text = "Camera: Off" }
+            surface.onPause()
+            active.pause()
+            status("Camera off · tap Camera: On to resume")
+        }
+    }
+
+    /** Auto-pauses the camera while a ZIP export/share or stop-flush runs, then resumes it. */
+    private fun cameraGuard() {
+        Thread({
+            var was = false
+            while (!destroyed) {
+                val busy = exports.busy || saving
+                if (busy && !was && !cameraOff && writer == null) {
+                    cameraAuto = true; cameraOff = true
+                    runOnUiThread { cameraBtn?.text = "Camera: Off (working)" }
+                    surface.onPause(); session?.pause()
+                } else if (!busy && was && cameraOff && cameraAuto && writer == null && !isFinishing) {
+                    cameraAuto = false; cameraOff = false
+                    runOnUiThread { cameraBtn?.text = "Camera: On"; resumeArCore() }
+                }
+                was = busy
+                try { Thread.sleep(250) } catch (_: InterruptedException) { return@Thread }
+            }
+        }, "camera-guard").start()
     }
     override fun onSaveInstanceState(state: Bundle) {
         super.onSaveInstanceState(state)

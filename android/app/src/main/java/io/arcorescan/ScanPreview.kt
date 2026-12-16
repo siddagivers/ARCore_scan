@@ -26,24 +26,31 @@ class ScanPreview(context: Context) : View(context) {
     @Synchronized internal fun cloud(): PointCloud {
         if (!dirtyCloud) return snapshot
         val coords = FloatArray(voxels.size*3)
+        val colors = IntArray(voxels.size)
         val center = FloatArray(3)
         if (coords.isNotEmpty()) {
             val lo = FloatArray(3) { Float.POSITIVE_INFINITY }
             val hi = FloatArray(3) { Float.NEGATIVE_INFINITY }
             var i = 0
-            for (p in voxels.values) for (a in 0..2) {
-                coords[i++] = p[a]
-                lo[a] = min(lo[a],p[a])
-                hi[a] = max(hi[a],p[a])
+            for ((key, p) in voxels) {
+                for (a in 0..2) {
+                    coords[i*3+a] = p[a]
+                    lo[a] = min(lo[a],p[a])
+                    hi[a] = max(hi[a],p[a])
+                }
+                colors[i] = voxelColors[key] ?: 0x33CCFFFF.toInt()
+                i++
             }
             for (a in 0..2) center[a] = (lo[a]+hi[a])/2
         }
-        snapshot = PointCloud(coords,center)
+        snapshot = PointCloud(coords,center,if (voxels.isEmpty()) null else colors)
         dirtyCloud = false
         return snapshot
     }
     private var image: Bitmap? = null
     private val voxels=LinkedHashMap<Long,FloatArray>()
+    /** Packed RGB per voxel key, sampled from the captured YUV frame (stitch preview). */
+    private val voxelColors=HashMap<Long,Int>()
     private val coverage = CoverageMap()
     private val columns = 33
     private val rows = 49
@@ -54,6 +61,11 @@ class ScanPreview(context: Context) : View(context) {
     @Volatile private var hasEvidence = false
     @Volatile private var guidance = "Start recording to see coverage"
     private var lastCoverage = -1L
+    /** Rolling live quality stats shown as guidance while scanning. */
+    @Volatile var luma = -1          // mean Y of the last camera frame (-1 = unknown)
+    @Volatile var depthConfidence = -1f  // fraction of confident depth pixels, 0..1
+    @Volatile var coveragePct = -1f   // percent of visible tiles with 2+ viewpoints
+    @Volatile var motionBad = 0      // consecutive-ish untracked/queue-drop signal
     @Volatile var yaw=.3f
     @Volatile var pitch=-.2f
     @Volatile var zoom=100f
@@ -70,7 +82,7 @@ class ScanPreview(context: Context) : View(context) {
     @Volatile private var veilN=0
     /** Corner minimap is always shown with data; this toggles the per-point camera veil. */
     @Volatile var veilOn=true
-    @Synchronized fun reset() { synchronized(coverage) { coverage.clear() }; overlay=null; hasEvidence=false; voxels.clear(); pointCount=0; dirtyCloud=true; image=null; veilReady=false; veilN=0; postInvalidate() }
+    @Synchronized fun reset() { synchronized(coverage) { coverage.clear() }; overlay=null; hasEvidence=false; voxels.clear(); voxelColors.clear(); pointCount=0; dirtyCloud=true; image=null; veilReady=false; veilN=0; luma=-1; depthConfidence=-1f; coveragePct=-1f; motionBad=0; postInvalidate() }
     private fun rememberCoverage(c: Capture, w: Int, h: Int) {
         val f = c.metadata
         val source = c.dense ?: c.raw ?: return
@@ -85,27 +97,35 @@ class ScanPreview(context: Context) : View(context) {
         val project = DepthProjector(pose, k.getDouble("fx").toFloat()*sx, k.getDouble("fy").toFloat()*sy,
             k.getDouble("cx").toFloat()*sx, k.getDouble("cy").toFloat()*sy)
         val p = FloatArray(3)
+        var valid = 0; var confident = 0
         for (v in 0 until h step 3) for (u in 0 until w step 3) {
             val i = v*w+u
             val mm = depth.get(i).toInt() and 65535
             if (mm !in 200..5000) continue
-            val confident = fresh && raw != null && c.confidence != null && (c.confidence[i].toInt() and 255) >= 128 &&
+            valid++
+            val ok = fresh && raw != null && c.confidence != null && (c.confidence[i].toInt() and 255) >= 128 &&
                 abs((raw.get(i).toInt() and 65535)-mm) < 70 + mm*.02f
+            if (ok) confident++
             project.world(u.toFloat(), v.toFloat(), mm*.001f, p)
-            coverage.observe(p[0],p[1],p[2],pose,stamp,confident)
+            coverage.observe(p[0],p[1],p[2],pose,stamp,ok)
             hasEvidence=true
+        }
+        if (valid > 50) {
+            val ratio = confident.toFloat()/valid
+            depthConfidence = if (depthConfidence < 0) ratio else .6f*depthConfidence + .4f*ratio
         }
     }
     // Sample current visible surfaces so a wall behind a foreground object cannot paint that object green.
     fun liveCoverage(frame: Frame, recording: Boolean) {
         val selected = mode
         if (selected != 0 && selected != 5) { veilReady=false; return }
+        if (selected == 0 && !recording) sampleLuma(frame)
         if (!hasEvidence || frame.camera.trackingState != TrackingState.TRACKING) {
-            guidance = when {
+            guidance = (when {
                 frame.camera.trackingState != TrackingState.TRACKING -> "Tracking paused · move slowly"
                 recording -> "Recording · waiting for saved depth"
                 else -> "Start recording to see saved surfaces"
-            }
+            }) + hintLines()
             overlay = null
             veilReady = false
             postInvalidate()
@@ -140,12 +160,52 @@ class ScanPreview(context: Context) : View(context) {
                     }
                 }
             }
+            var valid = 0; var green = 0
+            for (i in depths.indices) if (depths[i] > 0) { valid++; if (marks[i] == 2) green++ }
+            if (valid > 20) coveragePct = 100f*green/valid
             val colors = coverageTiles(marks,depths,columns,rows,selected == 5)
             overlay = Bitmap.createBitmap(colors,columns-1,rows-1,Bitmap.Config.ARGB_8888)
-            guidance = if (selected == 5) "Green covered · Blue saved · Amber needs frames"
-                       else "Green covered · Blue saved, revisit from the side"
-        } catch (_: NotYetAvailableException) { overlay = null; guidance = "Waiting for depth · move sideways slowly" }
+            guidance = (if (selected == 5) "Green covered · Blue saved · Amber needs frames"
+                        else "Green covered · Blue saved, revisit from the side") + hintLines()
+        } catch (_: NotYetAvailableException) { overlay = null; guidance = "Waiting for depth · move sideways slowly" + hintLines() }
         postInvalidate()
+    }
+
+    /** Mean luma of the current camera frame; ARCore does not expose shutter time,
+     *  so brightness is the practical light-quality signal (see hintLines). */
+    private fun sampleLuma(frame: Frame) {
+        try {
+            frame.acquireCameraImage().use { img ->
+                val plane = img.planes[0]
+                val buf = plane.buffer
+                var sum = 0L; var n = 0
+                var v = 0
+                while (v < img.height) {
+                    var u = 0
+                    while (u < img.width) {
+                        sum += (buf.get(v*plane.rowStride + u).toInt() and 255)
+                        n++; u += 16
+                    }
+                    v += 16
+                }
+                if (n > 0) luma = (sum/n).toInt()
+            }
+        } catch (_: Exception) { }
+    }
+
+    /** Human-readable quality hints appended to the guidance banner. */
+    private fun hintLines(): String {
+        val out = StringBuilder()
+        fun add(s: String) { out.append("\n").append(s) }
+        when (luma) {
+            in 0..45 -> add("⚠ Light VERY low (Y=$luma) — add light; depth will fail")
+            in 46..70 -> add("⚠ Light low (Y=$luma) — exposure likely longer than 1/200 s")
+            in 236..Int.MAX_VALUE -> add("⚠ Very bright scene — glare can break depth")
+        }
+        if (depthConfidence in 0f..0.45f) add("⚠ Depth confidence ${(depthConfidence*100).toInt()}% — more light or texture needed")
+        if (coveragePct >= 0) add("Coverage ${coveragePct.toInt()}% green — revisit red areas from another angle")
+        if (motionBad > 4) add("⚠ Move slower — tracking/depth is struggling")
+        return out.toString()
     }
     @Synchronized fun consume(c: Capture) {
         val f=c.metadata
@@ -175,6 +235,10 @@ class ScanPreview(context: Context) : View(context) {
             val project = DepthProjector(FloatArray(16) { t.getDouble(it).toFloat() },fx,fy,cx,cy)
             val world = FloatArray(3)
             fun cell(value: Float) = floor(value/.03f).toLong() and 0x1fffffL
+            // Packed I420 of the captured frame gives the point its real colour.
+            val rgbSize=f.getJSONArray("rgb_size")
+            val rw=rgbSize.getInt(0); val rh=rgbSize.getInt(1)
+            val yuv=c.yuv; val chroma=((rw+1)/2)*((rh+1)/2); val yLen=rw*rh
             for(v in 0 until h step 3) for(u in 0 until w step 3) {
                 val i=v*w+u; val z=(raw.get(i).toInt() and 65535)/1000f
                 if(z !in .2f..5f || (c.confidence[i].toInt() and 255)<128) continue
@@ -182,6 +246,15 @@ class ScanPreview(context: Context) : View(context) {
                 val key = (cell(world[0]) shl 42) or (cell(world[1]) shl 21) or cell(world[2])
                 if(voxels.size<30000 && !voxels.containsKey(key)) {
                     voxels[key]=world.copyOf()
+                    val ur=((u.toLong()*rw/w).toInt()).coerceIn(0,rw-1)
+                    val vr=((v.toLong()*rh/h).toInt()).coerceIn(0,rh-1)
+                    val yy=(yuv[vr*rw+ur].toInt() and 255)
+                    val cu=(yuv[yLen+(vr/2)*(rw/2)+ur/2].toInt())-128
+                    val cv=(yuv[yLen+chroma+(vr/2)*(rw/2)+ur/2].toInt())-128
+                    val r=((yy+1.402f*cv).toInt()).coerceIn(0,255)
+                    val g=((yy-0.34414f*cu-0.71414f*cv).toInt()).coerceIn(0,255)
+                    val b=((yy+1.772f*cu).toInt()).coerceIn(0,255)
+                    voxelColors[key]=0xFF000000.toInt() or (r shl 16) or (g shl 8) or b
                     dirtyCloud=true
                 }
             }
@@ -200,10 +273,13 @@ class ScanPreview(context: Context) : View(context) {
             drawMinimap(canvas)
             val scale = resources.displayMetrics.density
             paint.style = Paint.Style.FILL
-            paint.textSize = 13*scale
-            val label = guidance
-            paint.color = Color.argb(200,20,28,32); canvas.drawRect(0f,0f,width.toFloat(),28*scale,paint)
-            paint.color = Color.WHITE; canvas.drawText(label,6*scale,19*scale,paint)
+            paint.textSize = 12f*scale
+            val lines = guidance.split('\n')
+            val lineH = 15f*scale
+            val boxH = 5f*scale + lines.size*lineH
+            paint.color = Color.argb(200,20,28,32); canvas.drawRect(0f,0f,width.toFloat(),boxH,paint)
+            paint.color = Color.WHITE
+            lines.forEachIndexed { i, l -> canvas.drawText(l, 6*scale, 5f*scale + (i+1)*lineH - 3f*scale, paint) }
             return
         }
         if(mode != 4) canvas.drawColor(Color.rgb(15,25,35))
@@ -215,7 +291,7 @@ class ScanPreview(context: Context) : View(context) {
             }
         }
         paint.color=Color.WHITE; paint.textSize=30f
-        canvas.drawText(if(mode==4) "$pointCount preview points · drag to orbit" else "Sensor orientation · depth 0–5 m",15f,40f,paint)
+        canvas.drawText(if(mode==4) "$pointCount stitched points · drag to orbit · pinch to zoom" else "Sensor orientation · depth 0–5 m",15f,40f,paint)
     }
     override fun onTouchEvent(event: MotionEvent): Boolean {
         if(mode!=4) return false
